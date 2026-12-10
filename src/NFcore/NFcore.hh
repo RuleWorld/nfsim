@@ -599,6 +599,13 @@ namespace NFcore
 			int getNumOfSpeciesObs() const;
 			Observable * getSpeciesObs(int index) const;
 
+			// Count a complex into, or out of, the observables counted per
+			// complex (Species observables, and Molecules observables with a
+			// {MatchOnce} pattern), for a complex added or taken out between
+			// firings. A firing counts its own complexes.
+			void addComplexToSpeciesObservables(Complex *c);
+			void removeComplexFromSpeciesObservables(Complex *c);
+
 			void saveConcentrations();
 			void resetConcentrations();
 			void addConcentration(const string& speciesPattern, int count);
@@ -1545,7 +1552,7 @@ namespace NFcore
 			
 			/* Compartment accessors for cBNGL */
 			Compartment* getCompartment() const { return compartment; }
-			void setCompartment(Compartment* comp) { compartment = comp; }
+			void setCompartment(Compartment* comp);
 			string getCompartmentId() const;
 
 			////////////////////////////////////////////////////////////////////////

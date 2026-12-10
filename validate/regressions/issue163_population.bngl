@@ -1,0 +1,41 @@
+# RuleWorld/nfsim#163: a population molecule's count changes without a change
+# to its complex, and observables counted per complex must follow it, also
+# with -notf, where they are counted afresh at each output. BioNetGen's hybrid
+# model makes P and Q population types, pP and pQ, and writes
+# issue163_population_hpp.xml.
+begin model
+begin parameters
+  k1     0.1
+  k2     5
+  klump  0
+end parameters
+begin molecule types
+  P()
+  Q()
+end molecule types
+begin population types
+  pP()
+  pQ()
+end population types
+begin seed species
+  P() 100
+  Q() 10
+end seed species
+begin observables
+  Molecules Pm P()
+  Molecules Po {MatchOnce}P()
+  Species   Ps P()
+  Molecules Qm Q()
+  Molecules Qo {MatchOnce}Q()
+  Species   Qs Q()
+end observables
+begin reaction rules
+  P() -> 0 k1
+  0 -> Q() k2
+end reaction rules
+begin population maps
+  P() -> pP() klump
+  Q() -> pQ() klump
+end population maps
+end model
+generate_hybrid_model({overwrite=>1,execute=>1,actions=>["writeXML()"]})

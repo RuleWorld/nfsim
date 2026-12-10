@@ -1,0 +1,31 @@
+# RuleWorld/nfsim#163 and #167: a molecule put back by a fixed species, or
+# added by RNF addConcentration, is counted into Species observables and
+# {MatchOnce} Molecules observables, and one a fixed species takes out is
+# counted out of them.
+begin model
+begin parameters
+  k1  1
+  k2  50
+end parameters
+begin molecule types
+  A()
+  D()
+end molecule types
+begin seed species
+  $A() 10
+  D()  5
+end seed species
+begin observables
+  Molecules Am A()
+  Molecules Ao {MatchOnce}A()
+  Species   As A()
+  Molecules Dm D()
+  Molecules Do {MatchOnce}D()
+  Species   Ds D()
+end observables
+begin reaction rules
+  A() -> 0 k1
+  0 -> A() k2
+end reaction rules
+end model
+writeXML()

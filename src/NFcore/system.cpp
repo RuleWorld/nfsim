@@ -342,12 +342,10 @@ void System::registerOutputFileLocation(const string& filename)
 		int tabCount=0;
 		headerFile.open((filename+".head").c_str());
 		headerFile<<"#\tTime"; tabCount++;
-		for(molTypeIter = allMoleculeTypes.begin(); molTypeIter != allMoleculeTypes.end(); molTypeIter++ ) {
-			int oTot = (*molTypeIter)->getNumOfMolObs();
-			for(int o=0; o<oTot; o++) {
-				headerFile<<"\t"<<(*molTypeIter)->getMolObs(o)->getName();
-				tabCount++;
-			}
+		// the observables in the order outputAllObservableCounts() writes them
+		for(obsIter = obsToOutput.begin(); obsIter != obsToOutput.end(); obsIter++) {
+			headerFile<<"\t"<<(*obsIter)->getName();
+			tabCount++;
 		}
 		if(outputGlobalFunctionValues)
 			for( functionIter = globalFunctions.begin(); functionIter != globalFunctions.end(); functionIter++ ) {
@@ -495,7 +493,7 @@ void System::tagReaction(unsigned int rID) {
 
 void System::addObservableForOutput(Observable *o) {
 	o->setSystem(this);
-	if(o->getType()==Observable::SPECIES)
+	if(o->countsPerComplex())
 		this->speciesObservables.push_back(o);
 	this->obsToOutput.push_back(o);
 }
@@ -1778,6 +1776,26 @@ void System::equilibrate(double duration, int statusReports)
 
 }
 
+void System::addComplexToSpeciesObservables(Complex *c) {
+	if (!useComplex || c == NULL) return;
+	// Without on-the-fly observables a firing counts nothing either: the
+	// counts are made afresh at each output, from the complexes marked here.
+	if (!onTheFlyObservables) { c->setSpeciesObsDirty(); return; }
+	for (unsigned int i = 0; i < speciesObservables.size(); i++) {
+		int matches = speciesObservables[i]->isObservable(c);
+		if (matches > 0) speciesObservables[i]->add(matches);
+	}
+}
+
+void System::removeComplexFromSpeciesObservables(Complex *c) {
+	if (!useComplex || c == NULL) return;
+	if (!onTheFlyObservables) { c->setSpeciesObsDirty(); return; }
+	for (unsigned int i = 0; i < speciesObservables.size(); i++) {
+		int matches = speciesObservables[i]->isObservable(c);
+		if (matches > 0) speciesObservables[i]->subtract(matches);
+	}
+}
+
 void System::replenishFixedSpecies() {
 	bool updated = false;
 	for (unsigned int i = 0; i < allMoleculeTypes.size(); i++) {
@@ -1803,6 +1821,8 @@ void System::replenishFixedSpecies() {
 				: mt->genDefaultMolecule();
 
 			mt->addMoleculeToRunningSystem(fresh);
+			// a free molecule is a complex of its own
+			addComplexToSpeciesObservables(fresh->getComplex());
 			updated = true;
 			current++;
 		}
@@ -1815,6 +1835,7 @@ void System::replenishFixedSpecies() {
 				Molecule *excess = mt->getMolecule(j);
 				if (excess->isAlive() && excess->getDegree() == 0 &&
 					(mt->getFixedCompartment() == nullptr || excess->getCompartment() == mt->getFixedCompartment())) {
+					removeComplexFromSpeciesObservables(excess->getComplex());
 					mt->removeMoleculeFromRunningSystem(excess);
 					removed = true;
 					updated = true;
@@ -1873,6 +1894,8 @@ void System::addConcentration(const string& speciesPattern, int count) {
 	for (int i = 0; i < count; i++) {
 		Molecule *mol = mt->genDefaultMolecule(getDefaultCompartment());
 		mt->addMoleculeToRunningSystem(mol);
+		// a new molecule is a complex of its own
+		addComplexToSpeciesObservables(mol->getComplex());
 	}
 	cout << "Added " << count << " copies of " << speciesPattern << endl;
 }

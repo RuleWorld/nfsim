@@ -1,0 +1,37 @@
+# RuleWorld/nfsim#163: as complexes form and break, a {MatchOnce} Molecules
+# observable equals a Species observable with the same patterns. With no rate
+# law that reads an observable, the model also runs with -notf.
+begin model
+begin parameters
+  kon   0.002
+  koff  0.5
+  kc    0.002
+  kcoff 0.5
+end parameters
+begin molecule types
+  A(b,b)
+  B(a)
+  C(a,a)
+end molecule types
+begin seed species
+  A(b,b)  300
+  B(a)    400
+  C(a,a)  150
+end seed species
+begin observables
+  Molecules Aonce  {MatchOnce}A(b!+)
+  Species   Aspec  A(b!+)
+  Molecules Aall   A(b!+)
+  Molecules Bb     B(a!+)
+  Molecules Two    {MatchOnce}A(b!+), {MatchOnce}B(a!+)
+  Species   STwo   A(b!+), B(a!+)
+  Molecules Mixed  {MatchOnce}A(b!+), B(a!+)
+  Molecules ABonce {MatchOnce}A(b!1).B(a!1)
+  Species   ABspec A(b!1).B(a!1)
+end observables
+begin reaction rules
+  A(b) + B(a) <-> A(b!1).B(a!1)  kon, koff
+  A(b) + C(a) <-> A(b!1).C(a!1)  kc, kcoff
+end reaction rules
+end model
+writeXML()

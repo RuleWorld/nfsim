@@ -1,0 +1,38 @@
+# RuleWorld/nfsim#163: a molecule that moves to another compartment, or that
+# is deleted and reused in another compartment, is counted again in the
+# observables counted per complex, also with -notf, where the counts are made
+# afresh at each output.
+begin model
+begin parameters
+  kin   1
+  kout  0.5
+  kd    0.2
+  ks    10
+end parameters
+begin compartments
+  EC  3  1
+  PM  2  1  EC
+  CP  3  1  PM
+end compartments
+begin molecule types
+  A()
+end molecule types
+begin seed species
+  A()@EC  100
+end seed species
+begin observables
+  Molecules Aec   A()@EC
+  Molecules AecO  {MatchOnce}A()@EC
+  Species   AecS  A()@EC
+  Molecules Acp   A()@CP
+  Molecules AcpO  {MatchOnce}A()@CP
+  Species   AcpS  A()@CP
+end observables
+begin reaction rules
+  A()@EC <-> A()@CP  kin, kout
+  A() -> 0           kd
+  0 -> A()@EC        ks
+  0 -> A()@CP        ks
+end reaction rules
+end model
+writeXML()

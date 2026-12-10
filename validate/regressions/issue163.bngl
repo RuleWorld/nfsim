@@ -1,0 +1,53 @@
+# RuleWorld/nfsim#163: a {MatchOnce} pattern in a Molecules observable counts
+# each complex it matches once, per pattern, summed over the patterns.
+begin model
+begin parameters
+  kz  0.01
+  kc  1
+  km  0.1
+end parameters
+begin molecule types
+  A(b,b)
+  B(a)
+  C(a,a)
+  Z()
+  Zc()
+  Zr()
+  Zm()
+end molecule types
+begin seed species
+  A(b!1,b!2).B(a!1).B(a!2)       50
+  A(b!1,b).B(a!1)                30
+  A(b,b)                         20
+  A(b!1,b).C(a!1,a!2).A(b!2,b)   10
+end seed species
+begin observables
+  Molecules Aonce  {MatchOnce}A(b!+)
+  Molecules Aall   A(b!+)
+  Species   Aspec  A(b!+)
+  Molecules Two    {MatchOnce}A(b!+), {MatchOnce}B(a!+)
+  Molecules Mixed  {MatchOnce}A(b!+), B(a!+)
+  Molecules Bq     {MatchOnce}B()>1
+  Molecules Zt     Z()
+  Molecules Zct    Zc()
+  Molecules Zrt    Zr()
+  Molecules Zmt    Zm()
+end observables
+begin functions
+  zrate() = kz*Aonce
+  fc(x) = kc*Aonce(x)
+  # Zrt changes fr negligibly, but each Zr made makes NFsim reevaluate fr on
+  # every complex from its molecules, not only on the complex that fired.
+  fr(x) = kc*Aonce(x)*(1+Zrt/1e9)
+  fm(x) = km*Aonce(x)
+end functions
+begin reaction rules
+  Zmake: 0 -> Z() zrate()
+  Rc: %x::C() -> %x::C() + Zc() fc(x)
+  Rr: %x::C() -> %x::C() + Zr() fr(x)
+  Rm: A%x() -> A%x() + Zm() fm(x)
+end reaction rules
+end model
+generate_network({overwrite=>1})
+writeXML()
+simulate({method=>"ode",t_end=>100,n_steps=>1})

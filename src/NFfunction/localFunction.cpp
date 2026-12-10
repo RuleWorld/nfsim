@@ -376,28 +376,23 @@ double LocalFunction::evaluateOn(Molecule *m, const list <Molecule *> &members) 
 		}
 	}
 
-	//recompute the observables
-	int matches = 0;
-	for(list<Molecule *>::const_iterator memberIter=members.begin(); memberIter!=members.end(); memberIter++) {
+	//recompute the observables over the members, counting a {MatchOnce}
+	//pattern once (issue #163)
+	for(unsigned int i=0; i<n_varRefs; i++) {
+		if(varLocalObservables[i]!=0) {   //If it is local
 
-		//Loop over each observable
-		for(unsigned int i=0; i<n_varRefs; i++) {
-			if(varLocalObservables[i]!=0) {   //If it is local
-
-				//If the observable is of type MOLECULES
-				if(varLocalObservables[i]->getType()==Observable::MOLECULES) {
-					matches = varLocalObservables[i]->isObservable((*memberIter));
-					varLocalObservables[i]->straightAdd(matches);
-				}
-				//If the observables is of a different type
-				else {
-					cerr<<"Error in LocalFunction::evaluateOn()! cannot handle this observable type when"<<endl;
-					cerr<<"evaluating on a connected component."<<endl;
-					exit(1);
-				}
+			//If the observable is of type MOLECULES
+			if(varLocalObservables[i]->getType()==Observable::MOLECULES) {
+				int matches = static_cast<MoleculesObservable *>(varLocalObservables[i])->countMatches(members);
+				varLocalObservables[i]->straightAdd(matches);
+			}
+			//If the observables is of a different type
+			else {
+				cerr<<"Error in LocalFunction::evaluateOn()! cannot handle this observable type when"<<endl;
+				cerr<<"evaluating on a connected component."<<endl;
+				exit(1);
 			}
 		}
-
 	}
 
 	//evaluate the function
@@ -443,26 +438,22 @@ double LocalFunction::evaluateOn(Complex *c) {
 		}
 	}
 
-	//recompute the observables
-	int matches = 0;
-	for ( molIter = (c->complexMembers).begin(); molIter!=(c->complexMembers).end(); ++molIter) {
-		//Loop over each observable
-		for(unsigned int i=0; i<n_varRefs; i++) {
-			if(varLocalObservables[i]!=0) {
-				//If the observable is of type MOLECULES
-				if(varLocalObservables[i]->getType()==Observable::MOLECULES) {
-					matches = varLocalObservables[i]->isObservable((*molIter));
-					varLocalObservables[i]->straightAdd(matches);
-				}
-				//If the observables is of a different type
-				else {
-					cerr<<"Error in LocalFunction::evaluateOn()! cannot handle Species observable when"<<endl;
-					cerr<<"evaluating on a single molecule."<<endl;
-					exit(1);
-				}
+	//recompute the observables over the complex, counting a {MatchOnce}
+	//pattern once (issue #163)
+	for(unsigned int i=0; i<n_varRefs; i++) {
+		if(varLocalObservables[i]!=0) {
+			//If the observable is of type MOLECULES
+			if(varLocalObservables[i]->getType()==Observable::MOLECULES) {
+				int matches = static_cast<MoleculesObservable *>(varLocalObservables[i])->countMatches(c->complexMembers);
+				varLocalObservables[i]->straightAdd(matches);
+			}
+			//If the observables is of a different type
+			else {
+				cerr<<"Error in LocalFunction::evaluateOn()! cannot handle Species observable when"<<endl;
+				cerr<<"evaluating on a single molecule."<<endl;
+				exit(1);
 			}
 		}
-
 	}
 
 	//evaluate the function

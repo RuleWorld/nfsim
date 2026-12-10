@@ -1,7 +1,8 @@
-"""Focused XML regressions for RuleWorld/nfsim#102, #104, #106, #107, #115 and #160."""
+"""Focused XML regressions for RuleWorld/nfsim#102, #104, #106, #107, #115, #160, #163 and #167."""
 import pathlib
 import math
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -272,6 +273,141 @@ with tempfile.TemporaryDirectory() as temporary:
                     'D() (2.5) is not a whole number; rounded to 3'):
         assert message in text, (message, text[-2000:])
 
+    # A {MatchOnce} pattern in a Molecules observable counts each complex it
+    # matches once, per pattern, and the patterns' counts are summed (#163).
+    # NFsim counted every match.
+    def issue163_rows(text):
+        header = next(line.lstrip('# ').split() for line in text.splitlines() if line.startswith('#'))
+        return [dict(zip(header, map(float, line.split()))) for line in text.splitlines()
+                if line.strip() and not line.startswith('#')]
+
+    def issue163_sim(name, seed, sim, steps, extra=()):
+        output = folder / '{0}_{1}{2}.gdat'.format(name, seed, ''.join(extra))
+        proc = subprocess.run([BINARY, '-xml', str(FIXTURES / (name + '.xml')), '-o', str(output),
+                               '-sim', str(sim), '-oSteps', str(steps), '-seed', str(seed), *extra],
+                              capture_output=True, text=True, timeout=60)
+        text = proc.stdout + proc.stderr
+        assert proc.returncode == 0, (name, extra, proc.returncode, text[-2000:])
+        return issue163_rows(output.read_text())
+
+    # BioNetGen 2.9.5's network groups for issue163.bngl. Counting every match
+    # gave Aonce = 150, Two = Mixed = 280 and Bq = 130. BioNetGen ignores the
+    # quantifier of a Molecules pattern, so {MatchOnce}B()>1 counts each
+    # complex with a B once.
+    expected = {'Aonce': 90, 'Aall': 150, 'Aspec': 90, 'Two': 170, 'Mixed': 220, 'Bq': 80}
+    for extra in ((), ('-connect',)):
+        first = issue163_sim('issue163', 1, 1, 1, extra)[0]
+        assert {key: first[key] for key in expected} == expected, (extra, first)
+    # With -no-bscb, complex bookkeeping is on only if the model asks for it
+    # before the seed molecules are made. With no Species observable and no
+    # quantifier left, the {MatchOnce} patterns must ask; turning it on later
+    # gave Aonce = 100 and then an abort.
+    no_species = load('issue163')
+    observables = no_species.find('.//ListOfObservables')
+    for observable in list(observables):
+        if observable.attrib.get('type') == 'Species' or observable.attrib.get('name') == 'Bq':
+            observables.remove(observable)
+    proc, text, data = run(no_species, folder, 'issue163_no_species', extra=('-no-bscb',))
+    assert proc.returncode == 0 and data, (proc.returncode, text[-2000:])
+    first = issue163_rows(data)[0]
+    kept = {key: value for key, value in expected.items() if key not in ('Aspec', 'Bq')}
+    assert {key: first.get(key) for key in kept} == kept and 'Bq' not in first, first
+    # Rate laws read the counts: Z at kz*Aonce, Zc and Zr at kc*Aonce(x) for
+    # each complex with a C, and Zm at km*Aonce(x) for each A, where the two As
+    # of A.C.A make one reactant in BioNetGen as in NFsim. fr also reads
+    # Zrt, by a negligible amount, so each Zr made has NFsim reevaluate fr on
+    # every complex from its molecules; fc is reevaluated only on the complex
+    # that fired. BioNetGen's ODE run gives Zt = 90, Zct = Zrt = 1000 and
+    # Zmt = 900 at t = 100; counting every match gave about 155, 2000, 2000 and
+    # 1400 over these seeds.
+    finals = [issue163_sim('issue163', seed, 100, 1)[-1] for seed in range(1, 21)]
+    means = {key: sum(row[key] for row in finals) / len(finals) for key in ('Zt', 'Zct', 'Zrt', 'Zmt')}
+    assert (80 < means['Zt'] < 100 and 965 < means['Zct'] < 1035 and 965 < means['Zrt'] < 1035
+            and 870 < means['Zmt'] < 930), means
+    # The same for a {MatchOnce} pattern with a quantifier, read by a local
+    # function: Bq(x) is 1 for each complex with a B. BioNetGen's ODE run gives
+    # Zqt = 300 at t = 10; counting every match gave about 400.
+    finals = [issue163_sim('issue163_quantifier', seed, 10, 1)[-1]['Zqt'] for seed in range(1, 21)]
+    assert 270 < sum(finals) / len(finals) < 330, finals
+
+    # The binary output's header names the observables in the order of the
+    # data. It listed each molecule type's Molecules observables in turn, so
+    # it left out the Species observables, named an observable over two
+    # molecule types twice, and could name them in another order.
+    binary = folder / 'issue163_binary.gdat'
+    proc = subprocess.run([BINARY, '-xml', str(FIXTURES / 'issue163.xml'), '-o', str(binary),
+                           '-sim', '1', '-oSteps', '1', '-seed', '1', '-b'], capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, (proc.returncode, (proc.stdout + proc.stderr)[-2000:])
+    text_rows = issue163_sim('issue163', 1, 1, 1)
+    names = pathlib.Path(str(binary) + '.head').read_text().splitlines()[0].split()[2:]
+    assert names == list(text_rows[0])[1:], (names, list(text_rows[0]))
+    values = struct.unpack('{0}d'.format(binary.stat().st_size // 8), binary.read_bytes())
+    assert [list(values[:len(names) + 1]), list(values[len(names) + 1:])] == [list(row.values()) for row in text_rows], (values, text_rows)
+
+    # As complexes form and break, each {MatchOnce} Molecules observable equals
+    # a Species observable with the same patterns, at every output. With -notf
+    # the counts are made afresh at each output instead of kept up at each
+    # firing, and they are the same.
+    for connect in ((), ('-connect',)):
+        runs = {}
+        for notf in ((), ('-notf',)):
+            extra = connect + notf
+            rows = runs[notf] = issue163_sim('issue163_dynamic', 1, 20, 40, extra)
+            assert len(rows) == 41, (extra, len(rows))
+            for row in rows:
+                assert (row['Aonce'] == row['Aspec'] and row['Two'] == row['STwo']
+                        and row['ABonce'] == row['ABspec'] and row['Mixed'] == row['Aspec'] + row['Bb']), (extra, row)
+            assert len({row['Aonce'] for row in rows}) > 10 and rows[-1]['Aonce'] < rows[-1]['Aall'], (extra, rows[-1])
+        assert runs[()] == runs[('-notf',)], connect
+
+    # A population molecule's count changes with no change to its complex: P
+    # is only consumed and Q only made. The per-complex counts must follow it;
+    # with -notf the Species counts stayed at 100 and 10.
+    runs = {}
+    for notf in ((), ('-notf',)):
+        rows = runs[notf] = issue163_sim('issue163_population_hpp', 2, 10, 5, notf)
+        assert len(rows) == 6 and all(row['Pm'] == row['Po'] == row['Ps'] and row['Qm'] == row['Qo'] == row['Qs']
+                                      for row in rows), (notf, rows)
+        assert (rows[0]['Pm'], rows[0]['Qm']) == (100, 10) and rows[-1]['Pm'] < 60 and rows[-1]['Qm'] > 40, (notf, rows)
+    assert runs[()] == runs[('-notf',)], runs
+
+    # A molecule that moves to another compartment, or that is deleted and
+    # reused in another, changes compartment with no change to its complex.
+    # With -notf the {MatchOnce} counts stayed at their first values, as the
+    # Species counts did before.
+    runs = {}
+    for notf in ((), ('-notf',)):
+        rows = runs[notf] = issue163_sim('issue163_compartment', 3, 10, 5, notf)
+        assert len(rows) == 6 and all(row['Aec'] == row['AecO'] == row['AecS'] and row['Acp'] == row['AcpO'] == row['AcpS']
+                                      for row in rows), (notf, rows)
+        assert rows[0]['Aec'] == 100 and rows[-1]['Aec'] < 60 and rows[-1]['Acp'] > 30, (notf, rows)
+    assert runs[()] == runs[('-notf',)], runs
+
+    # Such an observable is counted per complex, as a Species observable is, so
+    # a molecule that a fixed species puts back, or that addConcentration adds,
+    # is counted into both kinds (#167). A Species observable of a fixed
+    # species counted the As that rules took out or made, but not the ones
+    # the fixed amount put back or took out, so it drifted: here it rose from
+    # 10 to 102.
+    # With -notf a firing counts nothing, and the counts are made afresh at
+    # each output, so the molecules are only marked to be counted. Taking
+    # them out of the counts gave a negative count once more A were made in
+    # an output interval than there were at its start.
+    for notf in ((), ('-notf',)):
+        rows = issue163_sim('issue163_fixed', 1, 2, 4, notf)
+        assert len(rows) == 5 and all(row['Am'] == row['Ao'] == row['As'] == 10 for row in rows), (notf, rows)
+    output = folder / 'issue163_fixed_rnf.gdat'
+    script = folder / 'issue163_fixed.rnf'
+    script.write_text('-xml {0}\n-o {1}\nbegin\nsim 1 1\naddConcentration D() 5\nsim 1 1\nend\n'.format(
+        FIXTURES / 'issue163_fixed.xml', output))
+    proc = subprocess.run([BINARY, '-rnf', str(script), '-seed', '1'], capture_output=True, text=True, timeout=60)
+    text = proc.stdout + proc.stderr
+    assert proc.returncode == 0 and 'Added 5 copies of D()' in text, (proc.returncode, text[-2000:])
+    rows = issue163_rows(output.read_text())
+    assert [[row[key] for key in ('Dm', 'Do', 'Ds')] for row in rows] == [[5] * 3, [5] * 3, [10] * 3, [10] * 3], rows
+
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
-      'dividing by an observable a firing empties, a negative composite rate law refused without a crash, and non-integer seed amounts rounded.')
+      'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '
+      'and {MatchOnce} Molecules observables counted once per complex, with molecules added between firings and '
+      'population and compartment changes counted, and the binary output header.')

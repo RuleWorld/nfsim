@@ -206,10 +206,20 @@ static bool anyPatternIsDisjoint(TiXmlElement *pParent, const char *patternTag)
 }
 
 
+// Returns true if an observable pattern is marked {MatchOnce} (matchOnce="1").
+static bool patternIsMatchOnce(TiXmlElement *pPattern)
+{
+	const char *moVal = pPattern->Attribute("matchOnce");
+	if (moVal == NULL) return false;
+	string value = moVal;
+	return value == "1" || value == "true" || value == "True";
+}
+
+
 // Returns true if the model holds anything else that makes the reader ask for
 // complex bookkeeping while it is loading: a Molecules observable with a
-// stoichiometric constraint, or a disjoint pattern in an observable, a reactant
-// pattern or an include/exclude filter.
+// stoichiometric constraint or a {MatchOnce} pattern, or a disjoint pattern in
+// an observable, a reactant pattern or an include/exclude filter.
 //
 // The reader used to switch bookkeeping on at the point where it met one of
 // these, by which time the seed molecules already existed. System::setUsingComplex
@@ -238,6 +248,8 @@ static bool modelNeedsComplexBookkeepingForPatterns(TiXmlElement *pModel)
 					pPattern != NULL; pPattern = pPattern->NextSiblingElement("Pattern"))
 			{
 				if (pPattern->Attribute("relation")) return true;
+				// counted per complex (issue #163)
+				if (patternIsMatchOnce(pPattern)) return true;
 			}
 			if (anyPatternIsDisjoint(pListOfPatterns, "Pattern")) return true;
 		}
@@ -4133,6 +4145,7 @@ bool NFinput::readObservableForTemplateMolecules(TiXmlElement *pObs,
 		vector <TemplateMolecule *> &tmList,
 		vector <string> &stochRelation,
 		vector <int> &stochQuantity,
+		vector <bool> &matchOnce,
 		System *s,
 		map <string,double> &parameter,
 		map<string,int> &allowedStates,
@@ -4180,12 +4193,16 @@ bool NFinput::readObservableForTemplateMolecules(TiXmlElement *pObs,
 			}
 		}
 
+		// A {MatchOnce} pattern counts a complex once, however many ways it
+		// matches there (issue #163).
+		bool patternMatchOnce = patternIsMatchOnce(pPattern);
+
 		TiXmlElement *pListOfMols = pPattern->FirstChildElement("ListOfMolecules");
 		if(pListOfMols) {
 
 			//We only need to create a new template molecule for each case of symmetry
-			//if the observable is a Molecules type
-			if(obsType==Observable::MOLECULES)
+			//if the observable is a Molecules type and counts every match
+			if(obsType==Observable::MOLECULES && !patternMatchOnce)
 			{
 				map <string, component> comps;
 				map <string, component> symComps;
@@ -4210,6 +4227,7 @@ bool NFinput::readObservableForTemplateMolecules(TiXmlElement *pObs,
 
 					stochRelation.push_back(relation);
 					stochQuantity.push_back(quantity);
+					matchOnce.push_back(false);
 					if(verbose && !relation.empty()) {
 						cout<<"\t\t\t\t\tHas stoichiometric constraint: '"<<relation<<" "<<quantity<<"'"<<endl;
 					}
@@ -4217,7 +4235,8 @@ bool NFinput::readObservableForTemplateMolecules(TiXmlElement *pObs,
 			}
 
 			//Otherwise, we only have to match once, so we do this for species
-			else if(obsType==Observable::SPECIES) {
+			//and for a {MatchOnce} Molecules pattern
+			else if(obsType==Observable::SPECIES || obsType==Observable::MOLECULES) {
 
 				map <string,TemplateMolecule *> allTemplatesMap;
 				map <string, component> comps;
@@ -4228,6 +4247,7 @@ bool NFinput::readObservableForTemplateMolecules(TiXmlElement *pObs,
 				tmList.push_back(tm);
 				stochRelation.push_back(relation);
 				stochQuantity.push_back(quantity);
+				matchOnce.push_back(patternMatchOnce);
 				if(verbose && !relation.empty()) {
 					cout<<"\t\t\t\t\tHas stoichiometric constraint: '"<<relation<<" "<<quantity<<"'"<<endl;
 				}
@@ -4293,7 +4313,8 @@ bool NFinput::initObservables(
 				vector <TemplateMolecule *> tmList;
 				vector <string> stochRelation;
 				vector <int> stochQuantity;
-				if(!readObservableForTemplateMolecules(pObs,observableName,tmList,stochRelation,stochQuantity,s,parameter,allowedStates,Observable::MOLECULES,verbose,suggestedTraversalLimit)) {return false;}
+				vector <bool> matchOnce;
+				if(!readObservableForTemplateMolecules(pObs,observableName,tmList,stochRelation,stochQuantity,matchOnce,s,parameter,allowedStates,Observable::MOLECULES,verbose,suggestedTraversalLimit)) {return false;}
 
 				//Check if there are stoichiometric constraints
 				bool hasStoichiometricConstraints = false;
@@ -4316,16 +4337,23 @@ bool NFinput::initObservables(
 				} else {
 					mo = new MoleculesObservable(observableName, tmList);
 				}
+				mo->setMatchOnce(matchOnce);
 
 				//Add the observable to each molecule type that will have to check in with this observable
 				//Generally, there is just one - but if there are multiple patterns, then we have to match
 				//each one separately...
+				//
+				//A {MatchOnce} pattern counts a complex, not a molecule, so such an observable is
+				//counted per complex instead, as a Species observable is (issue #163). The System
+				//has complex bookkeeping on for it: see modelNeedsComplexBookkeepingForPatterns().
+				if (!mo->countsPerComplex()) {
 					unordered_set <MoleculeType *> addedMolTypes;
 					for(unsigned int k=0; k<tmList.size(); k++) {
 						if (addedMolTypes.insert(tmList.at(k)->getMoleculeType()).second) {
 							tmList.at(k)->getMoleculeType()->addMolObs(mo);
 						}
 					}
+				}
 
 				//Finally, add the observable to the system so that we can keep track of it for output
 				s->addObservableForOutput(mo);
@@ -4347,7 +4375,8 @@ bool NFinput::initObservables(
 				vector <TemplateMolecule *> tmList;
 				vector <string> stochRelation;
 				vector <int> stochQuantity;
-				if(!readObservableForTemplateMolecules(pObs,observableName,tmList,stochRelation,stochQuantity,s,parameter,allowedStates,Observable::SPECIES,verbose, suggestedTraversalLimit)) {return false;}
+				vector <bool> matchOnce;
+				if(!readObservableForTemplateMolecules(pObs,observableName,tmList,stochRelation,stochQuantity,matchOnce,s,parameter,allowedStates,Observable::SPECIES,verbose, suggestedTraversalLimit)) {return false;}
 
 				SpeciesObservable *so = new SpeciesObservable(observableName,tmList,stochRelation,stochQuantity);
 				s->addObservableForOutput(so);

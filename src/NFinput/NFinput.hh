@@ -142,6 +142,7 @@ namespace NFinput {
 			vector <TemplateMolecule *> &tmList,
 			vector <string> &stochRelation,
 			vector <int> &stochQuantity,
+			vector <bool> &matchOnce,
 			System *s,
 			map <string,double> &parameter,
 			map<string,int> &allowedStates,

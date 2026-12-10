@@ -1,0 +1,31 @@
+# RuleWorld/nfsim#163: a complex-scoped local function that reads a {MatchOnce}
+# pattern with a quantifier. BioNetGen ignores the quantifier of a Molecules
+# pattern, so Bq(x) is 1 for each complex with a B, and its ODE run gives
+# Zqt = 300 at t = 10.
+begin model
+begin parameters
+  kc  1
+end parameters
+begin molecule types
+  B(a)
+  C(a,a)
+  Zq()
+end molecule types
+begin seed species
+  C(a!1,a!2).B(a!1).B(a!2)   10
+  C(a!1,a).B(a!1)            20
+end seed species
+begin observables
+  Molecules Bq   {MatchOnce}B()>1
+  Molecules Zqt  Zq()
+end observables
+begin functions
+  fq(x) = kc*Bq(x)
+end functions
+begin reaction rules
+  Rq: %x::C() -> %x::C() + Zq() fq(x)
+end reaction rules
+end model
+generate_network({overwrite=>1})
+writeXML()
+simulate({method=>"ode",t_end=>10,n_steps=>1})

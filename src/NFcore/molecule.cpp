@@ -245,6 +245,8 @@ bool Molecule::setPopulation( int count )
 	if ( isPopulationType()  &&  (count >= 0) )
 	{
 		population_count = count;
+		// the complex's counts in the per-complex observables are stale
+		if (useComplex) getComplex()->setSpeciesObsDirty();
 		return true;
 	}
 	else return false;
@@ -254,6 +256,14 @@ bool Molecule::setPopulation( int count )
 int Molecule::getPopulation() const
 {
 	return population_count;
+}
+
+// set compartment for cBNGL
+void Molecule::setCompartment(Compartment* comp)
+{
+	compartment = comp;
+	// the complex's counts in the per-complex observables are stale
+	if (useComplex) getComplex()->setSpeciesObsDirty();
 }
 
 // get compartment ID for cBNGL
@@ -268,6 +278,7 @@ bool Molecule::incrementPopulation()
 	if ( isPopulationType() )
 	{
 		++population_count;
+		if (useComplex) getComplex()->setSpeciesObsDirty();
 		return true;
 	}
 	else return false;
@@ -279,6 +290,7 @@ bool Molecule::decrementPopulation()
 	if ( isPopulationType()  &&  (population_count > 0) )
 	{
 		--population_count;
+		if (useComplex) getComplex()->setSpeciesObsDirty();
 		return true;
 	}
 	else return false;

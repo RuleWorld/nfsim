@@ -215,7 +215,7 @@ bool TransformationSet::addLocalFunctionReference(TemplateMolecule *t, string Po
 
 	Transformation *transformation = TransformationFactory::genLocalFunctionReference(PointerName,scope,t);
 	transformations[reactantIndex].push_back(transformation);
-	MapGenerator *mg = new MapGenerator(transformations[reactantIndex].size()-1);
+	MapGenerator *mg = new MapGenerator(transformations[reactantIndex].size()-1, true);
 	t->addMapGenerator(mg);
 	return true;
 }

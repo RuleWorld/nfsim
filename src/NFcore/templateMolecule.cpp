@@ -22,6 +22,13 @@ bool TemplateMolecule::s_inDisjointMatch = false;
 std::unordered_set<std::pair<TemplateMolecule*, Molecule*>, PairHasher> TemplateMolecule::s_failedMatchCache;
 const int TemplateMolecule::MAX_DISJOINT_ITER;
 
+bool TemplateMolecule::s_enumerating = false;
+vector <int> TemplateMolecule::s_choice;
+vector <int> TemplateMolecule::s_nChoices;
+vector < vector <int> > TemplateMolecule::s_matchingCandidates;
+unsigned int TemplateMolecule::s_nextDecision = 0;
+bool TemplateMolecule::s_choiceFailed = false;
+
 
 /*! Only constructor for TemplateMolecules */
 TemplateMolecule::TemplateMolecule(MoleculeType * moleculeType){
@@ -146,6 +153,48 @@ string TemplateMolecule::getMoleculeTypeName() const {
 
 string TemplateMolecule::getCompartmentId() const {
 	return compartment ? compartment->getId() : "";
+}
+
+
+bool TemplateMolecule::hasNonTagMapGenerator() const {
+	for(int i=0; i<n_mapGenerators; i++) {
+		if(!mapGenerators[i]->isTag()) return true;
+	}
+	return false;
+}
+
+
+void TemplateMolecule::findSymCompForks() {
+	symCompMayFork.assign(n_symComps,false);
+	for(int c=0; c<n_symComps; c++) {
+		if(symBondPartner[c]==0) continue;
+
+		// Go through the templates on the far side of this bond, without
+		// coming back through this one.  A tag there counts too: it has to sit
+		// on a molecule that the sites picked for the other components leave
+		// free.  Matches that differ only in their tags are then merged.
+		vector <TemplateMolecule *> seen(1,this);
+		vector <TemplateMolecule *> toVisit(1,symBondPartner[c]);
+		while(!toVisit.empty() && !symCompMayFork[c]) {
+			TemplateMolecule *t = toVisit.back();
+			toVisit.pop_back();
+			if(find(seen.begin(),seen.end(),t)!=seen.end()) continue;
+			seen.push_back(t);
+			if(t->getN_mapGenerators()>0) symCompMayFork[c]=true;
+			for(int b=0; b<t->n_bonds; b++) toVisit.push_back(t->bondPartner[b]);
+			for(int k=0; k<t->n_symComps; k++) {
+				if(t->symBondPartner[k]!=0) toVisit.push_back(t->symBondPartner[k]);
+			}
+		}
+	}
+}
+
+
+bool TemplateMolecule::mayFork() const {
+	for(unsigned int c=0; c<symCompMayFork.size(); c++) {
+		if(symCompMayFork[c]) return true;
+	}
+	return false;
 }
 
 
@@ -1169,19 +1218,80 @@ bool TemplateMolecule::checkBonds(Molecule *m, ReactantContainer *rc, MappingSet
 	return true;
 }
 
+bool TemplateMolecule::isSymBondCandidate(Molecule *m, int c, int site) {
+	//The checks checkSymmetricComponents() makes on a site of m before comparing
+	//the molecule bonded there to symBondPartner[c]
+	if(compIsAlwaysMapped[site]) return false;
+	if(symCompBoundState[c]==TemplateMolecule::EMPTY) {
+		if(!m->isBindingSiteOpen(site)) return false;
+	} else if(symCompBoundState[c]==TemplateMolecule::OCCUPIED) {
+		if(!m->isBindingSiteBonded(site)) return false;
+	}
+	if(symCompStateConstraint[c]!=TemplateMolecule::NO_CONSTRAINT) {
+		if(m->getComponentState(site)!=symCompStateConstraint[c]) return false;
+	}
+	Molecule *m2=m->getBondedMolecule(site);
+	if(m2==0 || m2->getMoleculeType()!=symBondPartner[c]->getMoleculeType()) return false;
+	if(symBondPartnerCompIndex[c]>=0) {
+		if(m2->getBondedMolecule(symBondPartnerCompIndex[c])!=m) return false;
+	}
+	return true;
+}
+
 bool TemplateMolecule::checkSymmetricComponents(Molecule *m, ReactantContainer *rc, MappingSet *ms, bool holdMolClearToEnd, vector<MappingSet*> *symmetricMappingSet) {
 	//Now go through each of the symmetric sites and try to map them
 
-	
+	//The site picked at each decision made here (see compareAll()), or -1
+	vector <int> pickedSite;
+
 	for(int c=0; c<n_symComps; c++)
 	{
 		//Loop through each of the equivalent components to see if we can match them
 		int *molEqComp; int n_molEqComp=0;
 		moleculeType->getEquivalencyClass(molEqComp,n_molEqComp,this->symCompName[c]);
 
+		//When the bond on this component can lead to more than one molecule, and
+		//the rule changes or tags something beyond it, each choice is a different
+		//match (#164).  compareAll() runs the match once per choice; in each run
+		//only the picked site's partner is mapped into ms.  The others are still
+		//compared, without a mapping set, so whether m matches, and which sites
+		//canBeMappedTo lists, are the same in every run.
+		//The first run to reach a decision picks the first candidate and notes
+		//which candidates' partners match; later runs pick among those.  A run
+		//that has failed makes no more decisions.
+		int pick = -1, decision = -1;
+		bool discovering = false;
+		if(s_enumerating && ms!=0 && !holdMolClearToEnd && !s_choiceFailed && symBondPartner[c]!=0
+				&& symCompMayFork[c] && symBondPartner[c]->matchMolecule==0) {
+			int n_candidates = 0;
+			for(int sc=0; sc<n_molEqComp; sc++) {
+				if(isSymBondCandidate(m,c,molEqComp[sc])) n_candidates++;
+			}
+			if(n_candidates>1) {
+				decision = s_nextDecision++;
+				if(decision==(int)s_choice.size()) {
+					s_choice.push_back(0);
+					s_nChoices.push_back(n_candidates);
+					s_matchingCandidates.push_back(vector <int> ());
+					discovering = true;
+					pick = 0;
+				} else {
+					pick = s_matchingCandidates.at(decision).at(s_choice.at(decision));
+				}
+				if(pickedSite.empty()) pickedSite.assign(n_symComps,-1);
+			}
+		}
+		int candidate = -1;
+
 		//int scStartIndex = keepCanBeMappedArray ? canBeMappedTo.at(c).size(): 0;
 		for(int sc=0; sc<n_molEqComp; sc++)
 		{
+			bool picked = false;
+			MappingSet *siteMS = ms;
+			if(pick>=0) {
+				if(isSymBondCandidate(m,c,molEqComp[sc]) && ++candidate==pick) picked = true;
+				else siteMS = 0;
+			}
 
 
 			//first make sure that we can map to this component
@@ -1241,13 +1351,15 @@ bool TemplateMolecule::checkSymmetricComponents(Molecule *m, ReactantContainer *
 					//See if we can map this bond to one of the symmetric components on m2
 					bool canMap = t2->tryToMap(m2,symBondPartnerCompName[c],m,this->symCompName[c]);
 					if(canMap) {
-						MappingSet* newMS = ms;
+						MappingSet* newMS = siteMS;
 
 						if(symmetricMappingSet){
 							newMS=rc->pushNextAvailableMappingSet();
 						}
 
 						bool match=t2->compare(m2,rc,newMS,holdMolClearToEnd);
+						if(match && picked) pickedSite.at(c)=molEqComp[sc];
+						if(match && discovering) s_matchingCandidates.at(decision).push_back(candidate);
 						if(!match) {
 							if(symmetricMappingSet)
 								rc->removeMappingSet(newMS->getId());
@@ -1283,7 +1395,7 @@ bool TemplateMolecule::checkSymmetricComponents(Molecule *m, ReactantContainer *
 					}
 
 					//Now traverse onto this molecule, and make sure we match down the list
-					MappingSet* newMS = ms;
+					MappingSet* newMS = siteMS;
 					/*
 					* JJT: if mappingSet is not null keep track of all possible mappings as new mapping sets
 					* as new mapping sets in symmetricMappingsets and push/pop accordingly
@@ -1293,6 +1405,8 @@ bool TemplateMolecule::checkSymmetricComponents(Molecule *m, ReactantContainer *
 					}
 
 					bool match=t2->compare(m2,rc,newMS,holdMolClearToEnd);
+					if(match && picked) pickedSite.at(c)=molEqComp[sc];
+					if(match && discovering) s_matchingCandidates.at(decision).push_back(candidate);
 					if(!match) {
 						if(symmetricMappingSet ){ 
 							rc->removeMappingSet(newMS->getId());
@@ -1331,8 +1445,33 @@ bool TemplateMolecule::checkSymmetricComponents(Molecule *m, ReactantContainer *
 			return false;
 		}
 
+		if(discovering) {
+			//From now on this decision picks among the candidates that match.  If
+			//the one picked in this run is not among them, the next run takes the
+			//first that is.
+			const vector <int> &matching = s_matchingCandidates.at(decision);
+			s_nChoices.at(decision) = matching.size();
+			if(matching.empty() || matching.at(0)!=0) s_choice.at(decision) = -1;
+		}
+
+		//The partner at the picked site did not match, so this run maps nothing,
+		//and the decisions made under that pick are dropped
+		if(decision>=0 && pickedSite.at(c)<0) {
+			s_choiceFailed = true;
+			s_nextDecision = decision+1;
+		}
 	}
 
+	//The picked sites must leave a site for every other component, as the
+	//sites listed in canBeMappedTo are checked to (isSymMapValid() in compare())
+	if(!pickedSite.empty() && !s_choiceFailed && n_symComps>1) {
+		vector < vector <int> > allSites = canBeMappedTo;
+		for(int c=0; c<n_symComps; c++) {
+			if(pickedSite.at(c)>=0) canBeMappedTo.at(c).assign(1,pickedSite.at(c));
+		}
+		if(!isSymMapValid()) s_choiceFailed = true;
+		canBeMappedTo = allSites;
+	}
 
 	return true;
 }
@@ -1601,6 +1740,75 @@ bool TemplateMolecule::compare(Molecule *m, ReactantContainer *rc, MappingSet *m
 	}
 
 	return true;
+}
+
+
+bool TemplateMolecule::compareAll(Molecule *m, ReactantContainer *rc, vector<MappingSet*> &matches)
+{
+	matches.clear();
+
+	//A pattern with disjoint parts, such as A().B(), clones its mapping sets
+	//as it matches; it is matched as it always was.
+	if(n_connectedTo>0) {
+		MappingSet *ms = rc->pushNextAvailableMappingSet();
+		vector <MappingSet *> symmetricMappingSet;
+		if(!compare(m,rc,ms,false,&symmetricMappingSet)) {
+			rc->removeMappingSet(ms->getId());
+			for(unsigned int i=0; i<symmetricMappingSet.size(); i++) {
+				rc->removeMappingSet(symmetricMappingSet.at(i)->getId());
+			}
+			return false;
+		}
+		if(symmetricMappingSet.size()>0) {
+			rc->removeMappingSet(ms->getId());
+			matches = symmetricMappingSet;
+		} else {
+			matches.push_back(ms);
+		}
+		return true;
+	}
+
+	//Run the match once for each combination of the sites picked at the
+	//decisions it reaches (see checkSymmetricComponents()).  After each run
+	//the last decision that has a site left moves on to it, and the decisions
+	//after it are dropped, to be reached again.
+	s_choice.clear();
+	s_nChoices.clear();
+	s_matchingCandidates.clear();
+	s_enumerating = true;
+	do {
+		s_nextDecision = 0;
+		s_choiceFailed = false;
+		MappingSet *ms = rc->pushNextAvailableMappingSet();
+		if(!compare(m,rc,ms)) {
+			//Whether m matches does not depend on the sites picked, so this
+			//is the first run
+			rc->removeMappingSet(ms->getId());
+			break;
+		}
+
+		//Keep a match unless an earlier one maps the same molecules the same
+		//way (tags aside, see MappingSet::checkForEquality())
+		bool keep = !s_choiceFailed;
+		for(unsigned int i=0; keep && i<matches.size(); i++) {
+			if(MappingSet::checkForEquality(matches.at(i),ms)) keep = false;
+		}
+		if(keep) matches.push_back(ms);
+		else rc->removeMappingSet(ms->getId());
+
+		s_choice.resize(s_nextDecision);
+		s_nChoices.resize(s_nextDecision);
+		s_matchingCandidates.resize(s_nextDecision);
+		while(!s_choice.empty() && s_choice.back()+1>=s_nChoices.back()) {
+			s_choice.pop_back();
+			s_nChoices.pop_back();
+			s_matchingCandidates.pop_back();
+		}
+		if(!s_choice.empty()) s_choice.back()++;
+	} while(!s_choice.empty());
+	s_enumerating = false;
+
+	return !matches.empty();
 }
 
 

@@ -47,11 +47,18 @@ ReactionClass::ReactionClass(string name, double baseRate, string baseRateParame
 		TemplateMolecule *curTemplate = transformationSet->getTemplateMolecule(r);
 		TemplateMolecule::traverse(curTemplate,tmList,TemplateMolecule::FIND_ALL);
 
-		//First, single out all the templates that have at least one map generator
-		for(unsigned int i=0, n=tmList.size(); i<n; i++) {
-
-			if(tmList.at(i)->getN_mapGenerators()>0) {
-				hasMapGenerator.push_back(i);
+		//First, single out all the templates that have at least one map generator.
+		//A template whose map generators are all tags is passed over if another
+		//one is changed by the rule: matches are kept, and told apart, per head
+		//molecule, so a tagged molecule that two matches share, such as B in
+		//A(b!1,s~0).B%x(a!1) when A has two b sites, would hold each of them
+		//(#165).  Matches of a molecule the rule changes are told apart by it.
+		for(int pass=0; pass<2 && hasMapGenerator.empty(); pass++) {
+			for(unsigned int i=0, n=tmList.size(); i<n; i++) {
+				if(pass==0 ? tmList.at(i)->hasNonTagMapGenerator()
+				           : tmList.at(i)->getN_mapGenerators()>0) {
+					hasMapGenerator.push_back(i);
+				}
 			}
 		}
 
@@ -65,6 +72,14 @@ ReactionClass::ReactionClass(string name, double baseRate, string baseRateParame
 		}
 
 		reactantTemplates[r] = curTemplate;
+
+		//compareAll() needs to know where a match can go more than one way
+		bool mayFork = false;
+		for(unsigned int i=0, n=tmList.size(); i<n; i++) {
+			tmList.at(i)->findSymCompForks();
+			if(tmList.at(i)->mayFork()) mayFork = true;
+		}
+		reactantMayFork.push_back(mayFork);
 		tmList.clear(); hasMapGenerator.clear();
 	}
 	mappingSet = new MappingSet *[n_mappingsets];
@@ -365,6 +380,44 @@ bool ReactionClass::isReactionConnected(ReactionClass * rxn) {
 	}
 	return false;
 }
+
+void ReactionClass::updateListMatches(Molecule *m, unsigned int reactantPos,
+		ReactantList *rl, int rxnIndex)
+{
+	MappingIdSet deleteMs = m->getRxnListMappingSet(rxnIndex);
+	comparisonResult = reactantTemplates[reactantPos]->compareAll(m,rl,symmetricMappingSet);
+	for(vector<MappingSet *>::iterator it=symmetricMappingSet.begin(); it!=symmetricMappingSet.end(); ++it) {
+		//If m already holds this match, keep that one
+		int held = -1;
+		for(MappingIdSet::iterator old=deleteMs.begin(); old!=deleteMs.end(); ++old) {
+			if(MappingSet::checkForEquality(*it,rl->getMappingSet(*old))) {
+				held = *old;
+				break;
+			}
+		}
+		if(held>=0) {
+			deleteMs.erase(held);
+			rl->removeMappingSet((*it)->getId());
+		} else {
+			m->setRxnListMappingId(rxnIndex,(*it)->getId());
+		}
+	}
+	for(MappingIdSet::iterator old=deleteMs.begin(); old!=deleteMs.end(); ++old) {
+		rl->removeMappingSet(*old);
+		m->deleteRxnListMappingId(rxnIndex,*old);
+	}
+}
+
+
+void ReactionClass::removeAllMatches(Molecule *m, int rxnIndex, ReactantContainer *rc)
+{
+	while(m->getRxnListMappingId(rxnIndex)>=0) {
+		int id = m->getRxnListMappingId(rxnIndex);
+		rc->removeMappingSet(id);
+		m->deleteRxnListMappingId(rxnIndex,id);
+	}
+}
+
 
 ReactionClass::~ReactionClass()
 {

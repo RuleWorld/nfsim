@@ -2346,6 +2346,20 @@ namespace NFcore
 			*/
 			vector<MappingSet*> symmetricMappingSet;
 			bool comparisonResult;
+
+			/* Per reactant, whether a molecule can match its pattern in more than
+			 * one way that the rule tells apart, at a symmetric component (see
+			 * TemplateMolecule::compareAll()). */
+			vector<bool> reactantMayFork;
+
+			/* Maps m onto reactant reactantPos in every way the rule tells apart,
+			 * and leaves rl holding one mapping set per match: those m held
+			 * already are kept, and the rest go. */
+			void updateListMatches(Molecule *m, unsigned int reactantPos,
+					ReactantList *rl, int rxnIndex);
+
+			/* Takes every match m holds at rxnIndex out of rc. */
+			void removeAllMatches(Molecule *m, int rxnIndex, ReactantContainer *rc);
 			/* Compact EnergyPattern reactions have a tiny endpoint set; keep that
 			 * set contiguous and retain the hash set for large connected products. */
 			vector<Molecule *> directProductMoleculeList;

@@ -667,7 +667,10 @@ namespace NFcore
 			 * updateConnectedRxnMembership under -connect).
 			 *
 			 * A reaction whose rate reads no observable is updated as before, and
-			 * a system with no reaction that reads one has no such span. */
+			 * a system with no reaction that reads one has no such span.
+			 *
+			 * Setup and resetConcentrations use the same hold, and end it with
+			 * dropDeferredFiringPropensityUpdates() (issue #162). */
 			void noteObservableDependentReaction() { hasObservableDependentReactions = true; }
 			void beginDeferredFiringPropensityUpdates();
 			bool holdFiringPropensityUpdate(ReactionClass *r) {
@@ -675,6 +678,20 @@ namespace NFcore
 						&& noteHeldFiringPropensityUpdate(r);
 			}
 			void endDeferredFiringPropensityUpdates();
+			/* Setup counts the seed molecules into the observables one at a
+			 * time (MoleculeType::prepareForSimulation), and resetConcentrations
+			 * takes every molecule out of them one at a time before setup
+			 * counts the saved ones back (SystemSnapshot::restore). Those
+			 * counts are of no state the system is in either: kb*(A - thr) is
+			 * negative at A = 1, and a model that starts at A = 100 with
+			 * thr = 50 was refused at setup (issue #162). Both hold the same
+			 * updates, and end the hold here, without computing what it held.
+			 * Each held reaction keeps a stale propensity, and so does the
+			 * selector, until setup's recompute_A_tot() computes every rate
+			 * from the counted state; a restore reaches it through the setup
+			 * that follows. So this is safe only where a full recompute, or a
+			 * new selector, comes before the next reaction is selected. */
+			void dropDeferredFiringPropensityUpdates();
 
 
 

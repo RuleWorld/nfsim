@@ -801,10 +801,17 @@ void System::prepareForSimulation()
 
 
   	//prep each molecule type for the simulation
+  	//
+  	// Each molecule type counts its molecules into the observables one at a
+  	// time, so every count but the last is of no state the system is in: no
+  	// rate that reads an observable is computed from one. recompute_A_tot()
+  	// below computes every rate from the counted state (issue #162).
+  	beginDeferredFiringPropensityUpdates();
   	for( molTypeIter = allMoleculeTypes.begin(); molTypeIter != allMoleculeTypes.end(); molTypeIter++ ) {
   		(*molTypeIter)->prepareForSimulation();
   	}
-	
+  	dropDeferredFiringPropensityUpdates();
+
 
   	//cout<<"here 7..."<<endl;
 
@@ -981,6 +988,12 @@ void System::endDeferredFiringPropensityUpdates()
 	 * the propensity the selector has for it, which updateBatch() reads. */
 	deferringFiringPropensityUpdates = false;
 	a_tot = selector->updateBatch(heldFiringReactions);
+	heldFiringReactions.clear();
+}
+
+void System::dropDeferredFiringPropensityUpdates()
+{
+	deferringFiringPropensityUpdates = false;
 	heldFiringReactions.clear();
 }
 

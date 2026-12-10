@@ -84,7 +84,14 @@ void SystemSnapshot::restore(System *s) {
     }
 
     // 1. Destroy all existing molecules and their bookkeeping
+    //
+    // Every molecule leaves its observables and its reactions one at a time
+    // here, so no rate that reads an observable is computed on the way down:
+    // setup, in step 3, computes every rate once it has counted the saved
+    // molecules back (issue #162).
+    s->beginDeferredFiringPropensityUpdates();
     s->destroyAllMolecules();
+    s->dropDeferredFiringPropensityUpdates();
 
     // 2. Recreate from snapshot
     for (const auto &cs : complexes) {

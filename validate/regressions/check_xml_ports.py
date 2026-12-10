@@ -1,4 +1,4 @@
-"""Focused XML regressions for RuleWorld/nfsim#102, #104, #106, #107, #115, #160, #163, #164, #165 and #167."""
+"""Focused XML regressions for RuleWorld/nfsim#102, #104, #106, #107, #115, #160, #162, #163, #164, #165 and #167."""
 import pathlib
 import math
 import re
@@ -550,9 +550,72 @@ with tempfile.TemporaryDirectory() as temporary:
                 fired[name + '_context'] = fired.get(name + '_context', 0) + end[name]['fired']
     assert all(fired.values()), fired
 
+    # Setup counts the seed molecules into the observables one at a time, and
+    # a rate law that reads one was computed at every partial count (#162).
+    # g() = kb*(A - thr), with A = 100 and no rule that changes A, is +5 for
+    # the whole run at thr = 50, but setup computed it at A = 1 (-4.9) and
+    # quit. It is now computed once, from the counted state.
+    def rows_of(text):
+        return [[float(x) for x in line.split()] for line in text.splitlines()
+                if line and not line.startswith('#')]
+
+    def issue162(thr):
+        root = load('issue162')
+        for attribute in ('value', 'expr'):
+            root.find(".//Parameter[@id='thr']").set(attribute, thr)
+        xml = folder / 'issue162_{0}.xml'.format(thr)
+        ET.ElementTree(root).write(xml)
+        return xml
+
+    def issue162_sim(xml, seed):
+        output = folder / '{0}_{1}.gdat'.format(xml.stem, seed)
+        proc = subprocess.run([BINARY, '-xml', str(xml), '-o', str(output), '-sim', '0.5',
+                               '-oSteps', '1', '-seed', str(seed)],
+                              capture_output=True, text=True, timeout=60)
+        return proc, proc.stdout + proc.stderr, rows_of(output.read_text()) if output.exists() else []
+
+    # Each B decays at rate 5, so B(0.5) has mean 1000*exp(-2.5) = 82.085; the
+    # standard error of a 20-seed mean is about 1.9.
+    xml = issue162('50')
+    finals = []
+    for seed in range(1, 21):
+        proc, text, rows = issue162_sim(xml, seed)
+        assert proc.returncode == 0 and len(rows) == 2, (seed, proc.returncode, text[-2000:])
+        finals.append(rows[-1][2])
+    assert 74.0 < sum(finals) / len(finals) < 90.0, finals
+
+    # At thr = 100 the rate is 0 at the start, and was -9.9 at A = 1.
+    proc, text, rows = issue162_sim(issue162('100'), 1)
+    assert proc.returncode == 0 and [row[2] for row in rows] == [1000, 1000], (rows, text[-2000:])
+
+    # At thr = 101 the rate is -0.1 at the state the model starts in, and that
+    # is still refused, at A = 100.
+    proc, text, rows = issue162_sim(issue162('101'), 1)
+    assert proc.returncode == 1, (proc.returncode, text[-2000:])
+    assert 'negative propensity (here -0.1)' in text and 'Observable:  A = 100' in text, text[-2000:]
+
+    # resetConcentrations takes every molecule out of the observables one at a
+    # time before setup counts the saved ones back. At thr = 1 the model starts
+    # (+9.9), but the reset computed the rate at A = 0 (-0.1) and quit.
+    for thr in ('1', '50'):
+        xml = issue162(thr)
+        output = folder / 'issue162_reset_{0}.gdat'.format(thr)
+        script = folder / 'issue162_reset_{0}.rnf'.format(thr)
+        script.write_text('-xml {0}\n-o {1}\nbegin\nsaveConcentrations\nsim 0.5 1\n'
+                          'resetConcentrations\nsim 0.5 1\nend\n'.format(xml, output))
+        proc = subprocess.run([BINARY, '-rnf', str(script), '-seed', '1'],
+                              capture_output=True, text=True, timeout=60)
+        text = proc.stdout + proc.stderr
+        assert proc.returncode == 0 and 'Reset concentrations to saved state.' in text, (
+            thr, proc.returncode, text[-2000:])
+        # t = 0 and 0.5, then the restored state at 0.5, and t = 1.
+        rows = rows_of(output.read_text())
+        assert len(rows) == 4 and rows[2][1:] == [100, 1000] and rows[3][2] < 1000, (thr, rows)
+
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
       'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '
       '{MatchOnce} Molecules observables counted once per complex, with molecules added between firings and '
-      'population and compartment changes counted, the binary output header, and the matches of patterns '
-      'through a repeated site, with and without tags, and with molecules a rule leaves as they are.')
+      'population and compartment changes counted, the binary output header, the matches of patterns '
+      'through a repeated site, with and without tags, and with molecules a rule leaves as they are, and rate '
+      'laws not computed while setup or a reset counts molecules.')

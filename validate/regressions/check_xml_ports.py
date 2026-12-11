@@ -1,4 +1,4 @@
-"""Focused XML regressions for RuleWorld/nfsim#102, #104, #106, #107, #115, #160, #162, #163, #164, #165 and #167."""
+"""Focused XML regressions for RuleWorld/nfsim#102, #104, #106, #107, #115, #160, #162, #163, #164, #165, #167, #168 and #170."""
 import pathlib
 import math
 import re
@@ -612,10 +612,89 @@ with tempfile.TemporaryDirectory() as temporary:
         rows = rows_of(output.read_text())
         assert len(rows) == 4 and rows[2][1:] == [100, 1000] and rows[3][2] < 1000, (thr, rows)
 
+    # A bimolecular rule in a compartment with a function for its rate law
+    # failed to load: setting its volume factor computed the rate before the
+    # functions were prepared (#168). The rate at the start is kf times the
+    # reactant counts over the compartment's size, and at the end it follows
+    # the counts left.
+    def function_rates(text):
+        lists = []
+        for block in text.split('All System Reactions:')[1:]:
+            lists.append({match.group(1): (float(match.group(2)), int(match.group(3))) for match in re.finditer(
+                r'ReactionClass: (\S+)\s+\(\s*baseFunction=\S+,\s+a=([^,]+), fired=(\d+) times', block)})
+        assert len(lists) == 2, text[-2000:]
+        return lists
+    fired = {}
+    for extra in ((), ('-connect',)):
+        for seed in range(1, 4):
+            output = folder / 'issue168_{0}_{1}.gdat'.format(seed, len(extra))
+            proc = subprocess.run([BINARY, '-xml', str(FIXTURES / 'issue168.xml'), '-o', str(output), '-v',
+                                   '-sim', '0.3', '-oSteps', '1', '-seed', str(seed), *extra],
+                                  capture_output=True, text=True, timeout=60)
+            text = proc.stdout + proc.stderr
+            assert proc.returncode == 0 and output.exists(), (proc.returncode, text[-2000:])
+            start, end = function_rates(text)
+            lines = output.read_text().splitlines()
+            obs = dict(zip(lines[0].lstrip('# ').split(), map(float, lines[-1].split())))
+            for name, size, bound in (('R1', 2, obs['AB']), ('R2', 2, obs['GH']), ('R3', 3, obs['EF'])):
+                assert math.isclose(start[name][0], 1e-3 * 1000 * 1000 / size, rel_tol=1e-5), (name, start)
+                assert math.isclose(end[name][0], 1e-3 * (1000 - bound) ** 2 / size, rel_tol=1e-5), (name, end, obs)
+                assert end[name][1] == bound, (name, end, obs)
+                fired[name] = fired.get(name, 0) + end[name][1]
+    assert all(fired.values()), fired
+
+    # NFsim exits 1 when an error stops the run, and 0 when it runs (#170).
+    # Each of these stopped with a message and exited 0.
+    model = str(FIXTURES / 'issue168.xml')
+    output = folder / 'issue170.gdat'
+    def exit_status(args):
+        if output.exists():
+            output.unlink()
+        proc = subprocess.run([BINARY, *args, '-seed', '1'], cwd=temporary, capture_output=True, text=True, timeout=60)
+        return proc.returncode, proc.stdout + proc.stderr
+    # The scripts name files relative to the folder NFsim runs in, since an RNF
+    # file reads # as the start of a comment.
+    (folder / 'issue170.xml').write_text(pathlib.Path(model).read_text())
+    scripts = {}
+    for name, header in (('issue170', '-xml issue170.xml\n-o issue170.gdat\n'),
+                         ('issue170_missing', '-xml missing.xml\n-o issue170.gdat\n'),
+                         # A line that is not a flag, and a flag the command
+                         # line gives too: the script stopped there, the model
+                         # loaded, and no command ran
+                         ('issue170_stray', '-xml issue170.xml\n-o issue170.gdat\nstray\n'),
+                         ('issue170_twice', '-xml issue170.xml\n-o issue170.gdat\n-seed 2\n')):
+        scripts[name] = folder / (name + '.rnf')
+        scripts[name].write_text(header + 'begin\nsim 0.1 1\nend\n')
+    for args, status, message in (
+            (['-xml', model, '-o', str(output), '-sim', '0.2', '-oTimes', '0,0.1,0.2'], 0, None),
+            (['-xml', model, '-o', str(output), '-sim', '0.2', '-oTimes', '0,0.1,0.1'], 1, 'must be strictly increasing'),
+            (['-xml', model, '-o', str(output), '-sim', '0.2', '-oTimes', '0,0.1,5'], 1, 'exceeds -sim duration'),
+            (['-xml', model, '-o', str(output), '-sim', '0.2', '-oTimes', '0,x,0.2'], 1, "as a number: 'x'"),
+            (['-xml', str(folder / 'missing.xml'), '-o', str(output), '-sim', '0.2', '-oSteps', '2'], 1,
+             'I could not find / open it'),
+            (['-o', str(output), '-sim', '0.2'], 1, 'could not identify what you wanted to do'),
+            (['-xml', model, '-o', str(output), '-sim', '0.2', '-oSteps', '2', '-profile',
+              str(folder / 'missing' / 'profile.txt')], 1, 'could not write the profile'),
+            (['-rnf', str(scripts['issue170'])], 0, None),
+            (['-rnf', str(scripts['issue170_missing'])], 1, 'I could not find / open it'),
+            (['-rnf', str(scripts['issue170_stray'])], 1, 'This line gives no argument'),
+            (['-rnf', str(scripts['issue170_twice'])], 1, 'This argument was previously defined'),
+            (['-rnf', str(folder / 'missing.rnf')], 1, 'Error when running the RNF script'),
+            (['-help'], 0, None)):
+        returncode, text = exit_status(args)
+        assert returncode == status, (args, returncode, text[-2000:])
+        assert message is None or message in text, (args, message, text[-2000:])
+        if status == 1 and args[0] == '-rnf':
+            assert not output.exists(), (args, output.read_text())
+        if status == 0 and args[0] != '-help':
+            rows = [line for line in output.read_text().splitlines() if line and not line.startswith('#')]
+            assert len(rows) == (3 if '-oTimes' in args else 2), (args, rows)
+
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
       'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '
       '{MatchOnce} Molecules observables counted once per complex, with molecules added between firings and '
       'population and compartment changes counted, the binary output header, the matches of patterns '
-      'through a repeated site, with and without tags, and with molecules a rule leaves as they are, and rate '
-      'laws not computed while setup or a reset counts molecules.')
+      'through a repeated site, with and without tags, and with molecules a rule leaves as they are, rate '
+      'laws not computed while setup or a reset counts molecules, a function rate law on a bimolecular rule '
+      'in a compartment, and a nonzero exit status when an error stops the run.')

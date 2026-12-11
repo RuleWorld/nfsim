@@ -548,7 +548,11 @@ void ReactionClass::refreshReactantVolumeFactor() {
 	reactantVolumeConversionFactor = 1.0 / denominator;
 	if (reactionType == OBS_DEPENDENT_RXN) volumeConversionFactor = reactantVolumeConversionFactor;
 	else baseRate = reactantUnscaledBaseRate * reactantVolumeConversionFactor;
-	update_a();
+	// The rate is not computed here.  When the model loads, this runs before
+	// the functions a rate law can read are prepared, and every rate is
+	// computed afterwards in both cases: a model that loads goes on to
+	// System::prepareForSimulation(), and that and the other caller,
+	// System::updateSystemWithNewParameters(), end in recompute_A_tot() (#168).
 }
 
 

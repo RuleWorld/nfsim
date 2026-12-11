@@ -74,7 +74,7 @@ bool NFinput::readRNFfile(map<string,string> &argMap, vector<string> &commands, 
 						cout<<"\nSyntax error in rnf file: '"<<filename<<"' on line ["<<lineCounter<<"]\n";
 						cout<<"   >> "+line+"\n";
 						cout<<"   This line gives no argument and is not commented out."<<endl;
-						break;
+						return false;
 					}
 
 					string::size_type firstWhiteSpace = line.find_first_of(" \t");
@@ -117,7 +117,7 @@ bool NFinput::readRNFfile(map<string,string> &argMap, vector<string> &commands, 
 						cout<<"   >> "+line+"\n";
 						cout<<"   This argument was previously defined either in the actual command line\n";
 						cout<<"   or directly in this RNF file."<<endl;
-						break;
+						return false;
 					}
 
 					argMap[argName] = argValue;
@@ -417,6 +417,7 @@ bool NFinput::runRNFcommands(System *s, map<string,string> &argMap, vector<strin
 
 	}
 
-
-	return false;
+	// A command that cannot be run is reported and skipped, as above, and the
+	// script goes on: the script has run
+	return true;
 }

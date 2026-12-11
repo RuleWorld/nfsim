@@ -430,7 +430,9 @@ namespace NFcore {
 				/* The highest N of the reactant_N() counts the function reads, or 0. */
 				int getNumOfReactantCounts() const { return n_reactantCounts; }
 
-				void addTypeIMoleculeDependency(MoleculeType *mt);
+				/* argScope[a] is the scope (LocalFunction::SPECIES or MOLECULE) the
+				 * rule reads argument a with. */
+				void addTypeIMoleculeDependency(MoleculeType *mt, const int *argScope);
 
 				// AS-2021
 				void fileUpdate();

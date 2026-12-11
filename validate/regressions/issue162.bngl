@@ -1,0 +1,32 @@
+# RuleWorld/nfsim#162: setup counts the seed molecules into the observables
+# one at a time, so a rate law that reads an observable was computed at every
+# partial count. g() = kb*(A - thr) is +5 for the whole run (A = 100, and no
+# rule changes A), but setup computed it at A = 1, got -4.9, and quit. B(0.5)
+# has mean 1000*exp(-2.5) = 82.085. issue162.xml is written by this file with
+# BioNetGen 2.9.5.
+begin model
+begin parameters
+  kb  0.1
+  thr 50
+end parameters
+begin molecule types
+  A()
+  B()
+end molecule types
+begin seed species
+  A() 100
+  B() 1000
+end seed species
+begin observables
+  Molecules A A()
+  Molecules B B()
+end observables
+begin functions
+  g() kb*(A - thr)
+end functions
+begin reaction rules
+  B() -> 0 g()
+end reaction rules
+end model
+
+writeXML()

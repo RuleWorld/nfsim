@@ -6,10 +6,11 @@
 using namespace NFcore;
 
 
-NFcore::Mapping::Mapping(unsigned int type, int index)
+NFcore::Mapping::Mapping(unsigned int type, int index, bool context)
 {
 	this->type = type;
 	this->index = index;
+	this->context = context;
 	this->m=NULL;
 }
 NFcore::Mapping::~Mapping()

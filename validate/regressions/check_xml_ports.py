@@ -1,4 +1,4 @@
-"""Focused XML regressions for RuleWorld/nfsim#102, #104, #106, #107, #115, #160, #163 and #167."""
+"""Focused XML regressions for RuleWorld/nfsim#102, #104, #106, #107, #115, #160, #163, #164, #165 and #167."""
 import pathlib
 import math
 import re
@@ -406,8 +406,153 @@ with tempfile.TemporaryDirectory() as temporary:
     rows = issue163_rows(output.read_text())
     assert [[row[key] for key in ('Dm', 'Do', 'Ds')] for row in rows] == [[5] * 3, [5] * 3, [10] * 3, [10] * 3], rows
 
+    # Issues #164 and #165. With -v NFsim lists every reaction before and after
+    # the run, with its propensity a and, for each reactant, the matches it
+    # holds (and, where the rate is a local function, the sum of their rate
+    # factors). Each list is checked against counts worked out from the model.
+    def reaction_lists(name, seed, extra=()):
+        output = folder / '{0}_{1}_{2}.gdat'.format(name, seed, len(extra))
+        proc = subprocess.run([BINARY, '-xml', str(FIXTURES / (name + '.xml')), '-o', str(output),
+                               '-v', '-sim', '0.3', '-oSteps', '1', '-seed', str(seed), *extra],
+                              capture_output=True, text=True, timeout=60)
+        text = proc.stdout + proc.stderr
+        assert proc.returncode == 0 and output.exists(), (name, seed, extra, text[-2000:])
+        lists = []
+        for block in text.split('All System Reactions:')[1:]:
+            reactions = {}
+            for line in block.splitlines():
+                head = re.match(r'(?:DOR2?RxnClass: )?(\S+)\s+\(\s*(?:id=\d+,\s*)?baseRate=[^,]+,'
+                                r'\s+a=([^,]+),\s+fired=(\d+) times', line)
+                reactant = re.match(r'\s+-(\(DOR\d?\) )?\|(\d+) mappings\|', line)
+                factors = re.match(r'\s+\(rateFactorSum=([^)]+)\)', line)
+                if head:
+                    current = reactions[head.group(1)] = {
+                        'a': float(head.group(2)), 'fired': int(head.group(3)), 'matches': [], 'factors': []}
+                elif reactant:
+                    current['matches'].append(int(reactant.group(2)))
+                    current['factors'].append(None)
+                elif factors:
+                    current['factors'][-1] = float(factors.group(1))
+            lists.append(reactions)
+        assert len(lists) == 2, (name, seed, extra, text[-2000:])
+        lines = output.read_text().splitlines()
+        header = lines[0].lstrip('# ').split()
+        final = dict(zip(header, map(float, lines[-1].split())))
+        return lists[0], lists[1], final
+
+    def expect(reactions, name, a, matches, factors=None):
+        # factors: for each reactant whose rate is a local function, the sum of
+        # its rate factors; None for the others
+        reaction = reactions[name]
+        factors = factors or [None] * len(matches)
+        assert math.isclose(reaction['a'], a, rel_tol=1e-5, abs_tol=1e-9), (name, reaction, a)
+        assert reaction['matches'] == matches, (name, reaction, matches)
+        assert [f is None for f in reaction['factors']] == [f is None for f in factors], (
+            name, reaction, factors)
+        assert all(math.isclose(got, want, rel_tol=1e-5, abs_tol=1e-9)
+                   for got, want in zip(reaction['factors'], factors) if want is not None), (
+            name, reaction, factors)
+
+    # In issue164 each pattern passes through one of the two b sites of a D
+    # (or L3, M3, A4) and has a match for each molecule that can sit there.
+    # Matching starts at the molecule the rule changes, not at the repeated
+    # site, so the choice is deeper in the pattern; in R3 there are two
+    # choices, which give four matches. R4 picks two B4's in t~0 out of three
+    # (six matches; two where one B4 is in t~1), with symmetry factor 1/2. R7
+    # reads A7 two bonds from the B7 it changes; its rate is zero until Q7
+    # flips A7, and must then follow. R8 and R9 have a rate factor for each
+    # reactant, with the choice in the first and in the second; in R10 the
+    # choice is in the reactant the rate reads; R11 is R8 with A only tagged.
+    # In R12 both b sites of D hold the same B, which is one match. In R13 the
+    # rule changes one B and reads a tag on the other, which must be the B the
+    # first leaves. Rules Del1-Del10 delete complexes of R1, R8, R9 and R10,
+    # which must take all their matches with them. In issue165 a tag sits on a
+    # molecule that both matches of a pattern share, and must not double them.
+    # In issue164_context the molecule at the repeated site is one a deletion
+    # leaves or a MoveConnected rule names but does not move, which the rule
+    # does not change, so each rule has one match per complex. When U takes a
+    # Bn away, the match N holds must take the other Bn, or N moves it (Bad).
+    # With -nocslf a rate factor is not refreshed over the whole complex when a
+    # molecule in it changes, only when its match is made again, as R7's is
+    # when Q7 flips A7; every tag in issue164 is on a molecule, so its rates
+    # hold there too.
+    fired = {}
+    for extra in ((), ('-connect',), ('-nocslf',)):
+        for seed in range(1, 6):
+            start, end, obs = reaction_lists('issue164', seed, extra)
+            expect(start, 'R1', 100, [100])
+            expect(start, 'R2', 100, [100], [100])
+            expect(start, 'R3', 200, [200])
+            expect(start, 'R4', 110, [30 * 6 + 20 * 2])
+            expect(start, 'R5', 0.02 * 100 * 50, [100, 50])
+            expect(start, 'R6', 100 * 0.02 * 50, [100, 50], [None, 0.02 * 50])
+            expect(start, 'R7', 0, [100], [0])
+            expect(start, 'Q7', 50, [50])
+            expect(start, 'R8', 0.02 * 100 * 50, [100, 50], [0.02 * 100, 50])
+            expect(start, 'R9', 50 * 0.02 * 100, [50, 100], [50, 0.02 * 100])
+            expect(start, 'R10', 100, [100], [100])
+            expect(start, 'R11', 0.02 * 100 * 50, [100, 50], [0.02 * 100, 50])
+            expect(start, 'R12', 50, [50])
+            expect(start, 'R13', 50, [100], [50])
+            b1 = 2 * obs['A1off']
+            expect(end, 'R1', b1, [b1])
+            b2 = 100 - obs['B2on']
+            expect(end, 'R2', b2, [b2], [b2])
+            # A complex where R3 fired once has one match left, and none where
+            # it fired twice.
+            b3 = 100 + 2 * obs['B3full'] - obs['B3on']
+            expect(end, 'R3', b3, [b3])
+            b4 = 6 * obs['X4three'] + 2 * obs['X4two']
+            expect(end, 'R4', b4 / 2, [b4])
+            b5, e5 = 2 * (50 - obs['A5on']), 50 - obs['E5on']
+            expect(end, 'R5', 0.02 * b5 * e5, [b5, e5])
+            b6, e6 = 2 * (50 - obs['A6on']), 50 - obs['A6on']
+            expect(end, 'R6', b6 * 0.02 * e6, [b6, e6], [None, 0.02 * e6])
+            expect(end, 'R7', 2 * obs['B7ready'], [obs['B7p']], [2 * obs['B7ready']])
+            expect(end, 'Q7', 50 - obs['A7on'], [50 - obs['A7on']])
+            b8, e8 = 2 * obs['A8off'], 50 - obs['E8on']
+            expect(end, 'R8', 0.02 * b8 * e8, [b8, e8], [0.02 * b8, e8])
+            b9, e9 = 2 * obs['A9off'], 50 - obs['E9on']
+            expect(end, 'R9', e9 * 0.02 * b9, [e9, b9], [e9, 0.02 * b9])
+            b10 = 2 * obs['A10off']
+            expect(end, 'R10', b10, [b10], [b10])
+            b11, e11 = 100 - obs['B11on'], 50 - obs['E11on']
+            expect(end, 'R11', 0.02 * b11 * e11, [b11, e11], [0.02 * b11, e11])
+            expect(end, 'R12', 50 - obs['A12on'], [50 - obs['A12on']])
+            expect(end, 'R13', obs['A13off'], [2 * obs['A13off']], [obs['A13off']])
+            assert obs['B13wrong'] == 0 and obs['B13p'] == 50, obs
+            for name in ['R{0}'.format(index) for index in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)] + [
+                    'Del1', 'Del8', 'Del9', 'Del10']:
+                fired[name] = fired.get(name, 0) + end[name]['fired']
+
+            if extra == ('-nocslf',):
+                continue
+            start, end, obs = reaction_lists('issue165', seed, extra)
+            for index in (2, 3, 4):
+                name = 'R{0}'.format(index)
+                expect(start, name, 50, [50], [50])
+                left = 50 - obs['A{0}on'.format(index)]
+                expect(end, name, left, [left], [left])
+                fired[name + '_165'] = fired.get(name + '_165', 0) + end[name]['fired']
+
+            start, end, obs = reaction_lists('issue164_context', seed, extra)
+            for name, left in (('X', obs['Dxm']), ('Deg', obs['Rm']), ('Deg2', obs['R2m']), ('M', obs['Cec'])):
+                expect(start, name, 50, [50])
+                expect(end, name, left, [left])
+                fired[name + '_context'] = fired.get(name + '_context', 0) + end[name]['fired']
+            # BioNetGen writes U as one rule per b site of An
+            expect(start, 'U_sym1', 500, [50])
+            expect(start, 'U_sym2', 500, [50])
+            expect(start, 'N', 100, [100])
+            expect(end, 'N', obs['Cnec'], [obs['Cnec']])
+            assert obs['Bad'] == 0, obs
+            for name in ('U_sym1', 'U_sym2', 'N'):
+                fired[name + '_context'] = fired.get(name + '_context', 0) + end[name]['fired']
+    assert all(fired.values()), fired
+
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
       'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '
-      'and {MatchOnce} Molecules observables counted once per complex, with molecules added between firings and '
-      'population and compartment changes counted, and the binary output header.')
+      '{MatchOnce} Molecules observables counted once per complex, with molecules added between firings and '
+      'population and compartment changes counted, the binary output header, and the matches of patterns '
+      'through a repeated site, with and without tags, and with molecules a rule leaves as they are.')

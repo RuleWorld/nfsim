@@ -440,22 +440,6 @@ void BasicRxnClass::prepareForSimulation()
 }
 
 
-int BasicRxnClass::checkForEquality(Molecule *m, MappingSet* ms, int rxnIndex, ReactantList* reactantList){
-	/*
-	Check if mapping set clashes with any of the mapping sets already in reactantList
-	*/
-	const MappingIdSet& tempSet = m->getRxnListMappingSet(rxnIndex);
-	for(MappingIdSet::const_iterator it= tempSet.begin();it!= tempSet.end(); ++it){
-		MappingSet* ms2 = reactantList->getMappingSet(*it);
-		if(MappingSet::checkForEquality(ms,ms2)){
-			return *it;
-		}
-	}
-	return -1;
-
-
-}
-
 /**
  * Updates a molecule's reaction membership and a reaction's reactant list
  *
@@ -502,15 +486,8 @@ bool BasicRxnClass::tryToAdd(Molecule *m, unsigned int reactantPos)
 	// then we remap because other mappings may have changed.  Yes, this may
 	// be more ineffecient, but it is the fast implementation
 	if(rl->getHasClonedMappings()) {
-		while(m->getRxnListMappingId(rxnIndex)>=0) {
-			rl->removeMappingSet(m->getRxnListMappingId(rxnIndex));
-			m->deleteRxnListMappingId(rxnIndex,m->getRxnListMappingId(rxnIndex));
-			//m->setRxnListMappingId(rxnIndex,Molecule::NOT_IN_RXN);
-		}
+		removeAllMatches(m,rxnIndex,rl);
 	}
-
-	//Here we get the standard update...
-	MappingIdSet deleteMs = m->getRxnListMappingSet(rxnIndex);
 
 	// Cheap note for countDistinctComplexes(): while every matched molecule is a
 	// singleton complex, no complex can hold two matches and the distinct-complex
@@ -519,53 +496,8 @@ bool BasicRxnClass::tryToAdd(Molecule *m, unsigned int reactantPos)
 		rl->noteMappedComplexSize(m->getComplex()->getComplexSize());
 	}
 
-	//Try to map it!
-	MappingSet *ms = rl->pushNextAvailableMappingSet();
-	symmetricMappingSet.clear();
-	comparisonResult = reactantTemplates[reactantPos]->compare(m,rl,ms,false,&symmetricMappingSet);
-	if(!comparisonResult) {
-		//cout << "no mapping in normal reaction, remove"<<endl;
-		//we must remove, if we did not match.  This will also remove
-		//everything that was cloned off of the mapping set
-		rl->removeMappingSet(ms->getId());
-		//JJT: removes any symmetric mapping sets that might have been added since we are not using them
-		for(vector<MappingSet *>::iterator it=symmetricMappingSet.begin();it!=symmetricMappingSet.end();++it){
-			rl->removeMappingSet((*it)->getId());
-		}
-	} else {
-		//cout << "should be in normal reaction, confirm push"<<endl;
-		//ms->printDetails();
-		
-		if (symmetricMappingSet.size() > 0){
-            rl->removeMappingSet(ms->getId());
-			for(vector<MappingSet *>::iterator it=symmetricMappingSet.begin();it!=symmetricMappingSet.end();++it){
-					int mapIndex = checkForEquality(m,*it,rxnIndex,rl);
-					if(mapIndex >= 0){
-						deleteMs.erase(mapIndex);
-						rl->removeMappingSet((*it)->getId());
-					}
-					else{
-						m->setRxnListMappingId(rxnIndex,(*it)->getId());
-					}
-            }
-		}
-		else{
-			int mapIndex = checkForEquality(m,ms,rxnIndex,rl);
-			if(mapIndex >= 0){
-				deleteMs.erase(mapIndex);
-				rl->removeMappingSet(ms->getId());
-			}
-			else{
-				m->setRxnListMappingId(rxnIndex,ms->getId());
-			}
-		}
-		
-	}
-
-	for (MappingIdSet::iterator it = deleteMs.begin(); it != deleteMs.end(); ++it) {
-		rl->removeMappingSet(*it);
-		m->deleteRxnListMappingId(rxnIndex, *it);
-	}
+	//Try to map it, in every way the rule tells apart
+	updateListMatches(m,reactantPos,rl,rxnIndex);
 
 	return true;
 }
@@ -586,16 +518,9 @@ void BasicRxnClass::remove(Molecule *m, unsigned int reactantPos)
 	//Get the specified reactantList
 	ReactantList *rl = reactantLists[reactantPos];
 
-	//Check if the molecule is in this list
+	//Take out every match the molecule holds: it can hold more than one
 	int rxnIndex = m->getMoleculeType()->getRxnIndex(this,reactantPos);
-	bool isInRxn = (m->getRxnListMappingId(rxnIndex)>=0);
-
-
-	if(isInRxn)
-	{
-		rl->removeMappingSet(m->getRxnListMappingId(rxnIndex));
-		m->setRxnListMappingId(rxnIndex,Molecule::NOT_IN_RXN);
-	}
+	removeAllMatches(m,rxnIndex,rl);
 }
 
 

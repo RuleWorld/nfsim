@@ -62,6 +62,13 @@ namespace NFcore
 		}
 		int getN_mapGenerators() const { return n_mapGenerators; }
 		MapGenerator * getMapGenerator(int i) const { return mapGenerators[i]; }
+		/* true if one of this template's map generators is for something the
+		   rule does to the molecule: not a tag (a local-function reference),
+		   and not context (a molecule the rule leaves as it is, see
+		   Transformation::isContext()) */
+		bool hasChangeMapGenerator() const;
+		/* true if one of this template's map generators is not context */
+		bool hasNonContextMapGenerator() const;
 		int getN_connectedTo() const { return n_connectedTo; };
 
 		/* functions that allow you to set constraints */
@@ -113,6 +120,20 @@ namespace NFcore
 		/* functions that are needed to match to a molecule instance */
 		bool compare(Molecule *m);
 		bool compare(Molecule *m, ReactantContainer *rc, MappingSet *ms,bool holdMolClearToEnd=false,vector<MappingSet*>* v = 0);
+
+		/* Maps the pattern headed by this template onto m in every way that
+		   differs in what the rule changes, pushing one MappingSet per match
+		   onto rc and listing them in matches.  Returns false if m does not
+		   match.  findSymCompForks() must have been called on the pattern. */
+		bool compareAll(Molecule *m, ReactantContainer *rc, vector<MappingSet*> &matches);
+
+		/* Records, for each symmetric component bonded in the pattern,
+		   whether the templates beyond it hold a map generator other than
+		   context, a tag included, so that compareAll() has to try each site
+		   it can map to. */
+		void findSymCompForks();
+		/* true if findSymCompForks() found such a component on this template */
+		bool mayFork() const;
 		void clear();
 		void clearTemplateOnly();
 		bool tryToMap(Molecule *toMap, string toMapComponent,
@@ -175,6 +196,7 @@ namespace NFcore
 		bool checkBasicComponents(Molecule *m);
 		bool checkBonds(Molecule *m, ReactantContainer *rc, MappingSet *ms, bool holdMolClearToEnd);
 		bool checkSymmetricComponents(Molecule *m, ReactantContainer *rc, MappingSet *ms, bool holdMolClearToEnd, vector<MappingSet*> *symmetricMappingSet);
+		bool isSymBondCandidate(Molecule *m, int c, int site);
 		void mapMolecule(Molecule *m, MappingSet *ms, vector<MappingSet*> *symmetricMappingSet);
 		bool checkConnectedMolecules(Molecule *m, ReactantContainer *rc, MappingSet *ms, bool holdMolClearToEnd, bool head);
 
@@ -244,6 +266,7 @@ namespace NFcore
 		int *symBondPartnerCompIndex;
 		vector < vector <int> > canBeMappedTo; //might want to change this to a 2d array for memory/speed?
 		bool *hasTraversedDownSym;
+		vector <bool> symCompMayFork; //see findSymCompForks()
 
 		//Used when matching to a given molecule
 		int n_totalComps;
@@ -265,6 +288,19 @@ namespace NFcore
 		static const int MAX_DISJOINT_ITER = 100000;
 		static bool s_inDisjointMatch;
 		static std::unordered_set<std::pair<TemplateMolecule*, Molecule*>, PairHasher> s_failedMatchCache;
+
+		// The choices compareAll() steps through: a decision is a symmetric
+		// component whose bonded molecule could be any of several, each giving
+		// a different match.  For each decision of the current run, in the order
+		// they are reached, s_matchingCandidates lists the candidate sites whose
+		// partner matches (by their order among the candidates), s_choice the
+		// one picked from that list and s_nChoices its length.
+		static bool s_enumerating;
+		static vector <int> s_choice;
+		static vector <int> s_nChoices;
+		static vector < vector <int> > s_matchingCandidates;
+		static unsigned int s_nextDecision;
+		static bool s_choiceFailed;
 
 		// For tracking the reactant or product that this TemplateMolecule is
 		// transformed into

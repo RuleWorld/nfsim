@@ -1,0 +1,43 @@
+# RuleWorld/nfsim#165: a tag on a molecule that two matches share, such as
+# the B of A(b,b) below, does not make two matches of one.
+begin model
+begin parameters
+ k 1
+end parameters
+begin molecule types
+ A2(b,b,s~0~1)
+ B2(a)
+ A3(b,b,s~0~1)
+ B3(a)
+ A4(b,b,c,s~0~1)
+ B4(a)
+ C4(a)
+end molecule types
+begin seed species
+ A2(b!1,b!2,s~0).B2(a!1).B2(a!2) 50
+ A3(b!1,b!2,s~0).B3(a!1).B3(a!2) 50
+ A4(b!1,b!2,c!3,s~0).B4(a!1).B4(a!2).C4(a!3) 50
+end seed species
+begin observables
+ Molecules A2on A2(s~1)
+ Molecules A3on A3(s~1)
+ Molecules A4on A4(s~1)
+ Molecules B2m B2()
+ Molecules A3m A3()
+ Molecules B4m B4()
+end observables
+begin functions
+ f2(x) = k*B2m(x)
+ f3(x) = k*A3m(x)
+ f4(x) = k*B4m(x)
+end functions
+begin reaction rules
+ # a molecule tag
+ R2: A2(b!1,s~0).B2%x(a!1) -> A2(b!1,s~1).B2%x(a!1) f2(x)
+ # a tag on the whole pattern, which goes on its first molecule
+ R3: %x:B3(a!1).A3(b!1,s~0) -> B3(a!1).A3(b!1,s~1) f3(x)
+ # a pattern with a disjoint part (C4 is not bonded in it)
+ R4: A4(b!1,s~0).B4%x(a!1).C4() -> A4(b!1,s~1).B4%x(a!1).C4() f4(x)
+end reaction rules
+end model
+writeXML()

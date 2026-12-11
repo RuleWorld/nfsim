@@ -215,7 +215,7 @@ bool TransformationSet::addLocalFunctionReference(TemplateMolecule *t, string Po
 
 	Transformation *transformation = TransformationFactory::genLocalFunctionReference(PointerName,scope,t);
 	transformations[reactantIndex].push_back(transformation);
-	MapGenerator *mg = new MapGenerator(transformations[reactantIndex].size()-1);
+	MapGenerator *mg = new MapGenerator(transformations[reactantIndex].size()-1, MapGenerator::TAG);
 	t->addMapGenerator(mg);
 	return true;
 }
@@ -475,9 +475,12 @@ bool TransformationSet::addSurvivorOfDeletedMolecule(TemplateMolecule *survivor,
 
 	// The rule may do nothing else to this molecule, in which case nothing maps
 	// it. An empty transform gives it a mapping, so that the molecule it matched
-	// can be found when the rule fires.
-	transformations[reactantIndex].push_back( TransformationFactory::genEmptyTransform() );
-	MapGenerator *mg = new MapGenerator(transformations[reactantIndex].size()-1);
+	// can be found when the rule fires.  The rule acts the same whichever
+	// molecule it finds, so the mapping is context.
+	Transformation *empty = TransformationFactory::genEmptyTransform();
+	empty->setContext();
+	transformations[reactantIndex].push_back( empty );
+	MapGenerator *mg = new MapGenerator(transformations[reactantIndex].size()-1, MapGenerator::CONTEXT);
 	survivor->addMapGenerator(mg);
 
 	DeletedMoleculeLink link;
@@ -537,9 +540,13 @@ bool TransformationSet::addMoveTransform(TemplateMolecule *t, Compartment *c, bo
 				TemplateMolecule::FIND_ALL);
 		for (TemplateMolecule *patternMolecule : patternMolecules) {
 			if (patternMolecule == t) continue;
-			transformations[reactantIndex].push_back(new EmptyTransform(-1, patternMolecule));
+			// The other molecules of the pattern stay where they are, and are
+			// context
+			Transformation *empty = new EmptyTransform(-1, patternMolecule);
+			empty->setContext();
+			transformations[reactantIndex].push_back(empty);
 			int mappingIndex = static_cast<int>(transformations[reactantIndex].size() - 1);
-			patternMolecule->addMapGenerator(new MapGenerator(mappingIndex));
+			patternMolecule->addMapGenerator(new MapGenerator(mappingIndex, MapGenerator::CONTEXT));
 			excludedMappingIndices.push_back(mappingIndex);
 		}
 	}

@@ -1,0 +1,167 @@
+# RuleWorld/nfsim#164: a rule whose pattern passes through a repeated site
+# (the two b sites of D) has one match per molecule that can sit there, at
+# any depth in the pattern, and every combination of such choices.
+begin model
+begin parameters
+ k 1
+ kd 1
+end parameters
+begin molecule types
+ A1(c,s~0~1)
+ D1(a,b,b)
+ B1(a,t~0~1)
+ A2(c)
+ D2(a,b,b)
+ B2(a,t~0~1)
+ L3(b,b,c)
+ M3(a,d,d)
+ B3(a,t~0~1)
+ E3(c,t~0~1)
+ X4(a,u~0~1)
+ A4(x,b,b,b)
+ B4(a,t~0~1)
+ A5(c,s~0~1)
+ D5(a,b,b)
+ B5(a,t~0~1)
+ E5(s~0~1)
+ A6(c,s~0~1)
+ D6(a,b,b)
+ B6(a,t~0~1)
+ E6(s~0~1)
+ A7(c,s~0~1)
+ D7(a,b,b)
+ B7(a,p~0~1)
+ A8(c,s~0~1)
+ D8(a,b,b)
+ B8(a,t~0~1)
+ E8(s~0~1)
+ A9(c,s~0~1)
+ D9(a,b,b)
+ B9(a,t~0~1)
+ E9(s~0~1)
+ A10(c,s~0~1)
+ D10(a,b,b)
+ B10(a,t~0~1)
+ A11(c)
+ D11(a,b,b)
+ B11(a,t~0~1)
+ E11(s~0~1)
+ A12(c,s~0~1)
+ D12(a,b,b)
+ B12(a,a,t~0~1)
+ A13(c,s~0~1)
+ D13(a,b,b)
+ B13(a,t~0~1,p~0~1)
+end molecule types
+begin seed species
+ A1(c!1,s~0).D1(a!1,b!2,b!3).B1(a!2,t~0).B1(a!3,t~0) 50
+ A2(c!1).D2(a!1,b!2,b!3).B2(a!2,t~0).B2(a!3,t~0) 50
+ B3(a!1,t~0).B3(a!2,t~0).L3(b!1,b!2,c!3).M3(a!3,d!4,d!5).E3(c!4,t~0).E3(c!5,t~0) 50
+ X4(a!1,u~0).A4(x!1,b!2,b!3,b!4).B4(a!2,t~0).B4(a!3,t~0).B4(a!4,t~0) 30
+ X4(a!1,u~0).A4(x!1,b!2,b!3,b!4).B4(a!2,t~0).B4(a!3,t~0).B4(a!4,t~1) 20
+ A5(c!1,s~0).D5(a!1,b!2,b!3).B5(a!2,t~0).B5(a!3,t~0) 50
+ E5(s~0) 50
+ A6(c!1,s~0).D6(a!1,b!2,b!3).B6(a!2,t~0).B6(a!3,t~0) 50
+ E6(s~0) 50
+ A7(c!1,s~0).D7(a!1,b!2,b!3).B7(a!2,p~1).B7(a!3,p~1) 50
+ A8(c!1,s~0).D8(a!1,b!2,b!3).B8(a!2,t~0).B8(a!3,t~0) 50
+ E8(s~0) 50
+ A9(c!1,s~0).D9(a!1,b!2,b!3).B9(a!2,t~0).B9(a!3,t~0) 50
+ E9(s~0) 50
+ A10(c!1,s~0).D10(a!1,b!2,b!3).B10(a!2,t~0).B10(a!3,t~0) 50
+ A11(c!1).D11(a!1,b!2,b!3).B11(a!2,t~0).B11(a!3,t~0) 50
+ E11(s~0) 50
+ A12(c!1,s~0).D12(a!1,b!2,b!3).B12(a!2,a!3,t~0) 50
+ A13(c!1,s~0).D13(a!1,b!2,b!3).B13(a!2,t~0,p~0).B13(a!3,t~0,p~1) 50
+end seed species
+begin observables
+ Molecules A1on A1(s~1)
+ Molecules A1off A1(s~0)
+ Molecules B2on B2(t~1)
+ Molecules A2m A2()
+ Molecules B3on B3(t~1)
+ Species B3full L3(b!1,b!2).B3(a!1,t~0).B3(a!2,t~0)
+ Molecules X4on X4(u~1)
+ Species X4three X4(u~0,a!1).A4(x!1,b!2,b!3,b!4).B4(a!2,t~0).B4(a!3,t~0).B4(a!4,t~0)
+ Species X4two X4(u~0,a!1).A4(x!1,b!2,b!3,b!4).B4(a!2,t~0).B4(a!3,t~0).B4(a!4,t~1)
+ Molecules A5on A5(s~1)
+ Molecules E5on E5(s~1)
+ Molecules A6on A6(s~1)
+ Molecules E6m E6()
+ Molecules A7on A7(s~1)
+ Molecules B7p B7(p~1)
+ Molecules B7ready B7(p~1,a!1).D7(b!1,a!2).A7(c!2,s~1)
+ Molecules A8on A8(s~1)
+ Molecules A8off A8(s~0)
+ Molecules E8on E8(s~1)
+ Molecules A9on A9(s~1)
+ Molecules A9off A9(s~0)
+ Molecules E9on E9(s~1)
+ Molecules A8m A8()
+ Molecules E8m E8()
+ Molecules A9m A9()
+ Molecules E9m E9()
+ Molecules A10on A10(s~1)
+ Molecules A10off A10(s~0)
+ Molecules A10m A10()
+ Molecules B11on B11(t~1)
+ Molecules E11on E11(s~1)
+ Molecules A11m A11()
+ Molecules E11m E11()
+ Molecules A12on A12(s~1)
+ Molecules A13off A13(s~0)
+ Molecules B13p B13(p~1)
+ Molecules B13wrong B13(t~1,p~1)
+end observables
+begin functions
+ f2(x) = k*A2m(x)
+ f6(x) = 0.02*E6m(x)
+ f7(x) = 2*A7on(x)
+ fa8(x) = 0.02*A8m(x)
+ gb8(y) = E8m(y)
+ fa9(y) = E9m(y)
+ gb9(x) = 0.02*A9m(x)
+ f10(x) = k*A10m(x)
+ fa11(x) = 0.02*A11m(x)
+ gb11(y) = E11m(y)
+ f13(x) = k*B13p(x)
+end functions
+begin reaction rules
+ # the choice is at D1, which is not where matching starts
+ R1: A1(c!1,s~0).D1(a!1,b!2).B1(a!2,t~0) -> A1(c!1,s~1).D1(a!1,b!2).B1(a!2,t~1) k
+ # the same with A2 only tagged: matching starts at B2, which the rule changes
+ R2: A2%x(c!1).D2(a!1,b!2).B2(a!2,t~0) -> A2%x(c!1).D2(a!1,b!2).B2(a!2,t~1) f2(x)
+ # two choices, at L3 and at M3: four matches
+ R3: B3(a!1,t~0).L3(b!1,c!2).M3(a!2,d!3).E3(c!3,t~0) -> B3(a!1,t~1).L3(b!1,c!2).M3(a!2,d!3).E3(c!3,t~1) k
+ # two B4's out of three, in either order (symmetry factor 1/2); a B4 in t~1
+ # cannot be picked
+ R4: X4(a!1,u~0).A4(x!1,b!2,b!3).B4(a!2,t~0).B4(a!3,t~0) -> X4(a!1,u~1).A4(x!1,b!2,b!3).B4(a!2,t~1).B4(a!3,t~1) k
+ # bimolecular
+ R5: A5(c!1,s~0).D5(a!1,b!2).B5(a!2,t~0) + E5(s~0) -> A5(c!1,s~1).D5(a!1,b!2).B5(a!2,t~1) + E5(s~1) 0.02
+ # bimolecular, with the other reactant tagged
+ R6: A6(c!1,s~0).D6(a!1,b!2).B6(a!2,t~0) + E6%x(s~0) -> A6(c!1,s~1).D6(a!1,b!2).B6(a!2,t~1) + E6%x(s~1) f6(x)
+ # the rate reads the unchanged A7, two bonds from the B7 the rule changes:
+ # zero until A7 flips
+ R7: A7%x(c!1).D7(a!1,b!2).B7(a!2,p~1) -> A7%x(c!1).D7(a!1,b!2).B7(a!2,p~0) f7(x)
+ Q7: A7(s~0) -> A7(s~1) k
+ # a product of two local functions, one per reactant; the choice is in
+ # the first reactant in R8, in the second in R9
+ R8: A8%x(c!1,s~0).D8(a!1,b!2).B8(a!2,t~0) + E8%y(s~0) -> A8%x(c!1,s~1).D8(a!1,b!2).B8(a!2,t~1) + E8%y(s~1) FunctionProduct("fa8(x)","gb8(y)")
+ R9: E9%y(s~0) + A9%x(c!1,s~0).D9(a!1,b!2).B9(a!2,t~0) -> E9%y(s~1) + A9%x(c!1,s~1).D9(a!1,b!2).B9(a!2,t~1) FunctionProduct("fa9(y)","gb9(x)")
+ # R1 with a local function: the choice is in the reactant the rate reads
+ R10: A10%x(c!1,s~0).D10(a!1,b!2).B10(a!2,t~0) -> A10%x(c!1,s~1).D10(a!1,b!2).B10(a!2,t~1) f10(x)
+ # R8 with A only tagged
+ R11: A11%x(c!1).D11(a!1,b!2).B11(a!2,t~0) + E11%y(s~0) -> A11%x(c!1).D11(a!1,b!2).B11(a!2,t~1) + E11%y(s~1) FunctionProduct("fa11(x)","gb11(y)")
+ # both b sites of D12 hold the same B12: one match
+ R12: A12(c!1,s~0).D12(a!1,b!2).B12(a!2,t~0) -> A12(c!1,s~1).D12(a!1,b!2).B12(a!2,t~1) k
+ # the tag is on the other B, so it goes on whichever B the first one
+ # leaves: rate k when B(p~0) is the one changed, 0 when it is B(p~1)
+ R13: A13(c!1,s~0).D13(a!1,b!2,b!3).B13(a!2,t~0).B13%x(a!3) -> A13(c!1,s~1).D13(a!1,b!2,b!3).B13(a!2,t~1).B13%x(a!3) f13(x)
+ # a deleted complex takes all of its matches with it
+ Del1: A1(c!1).D1(a!1) -> 0 kd
+ Del8: A8(c!1).D8(a!1) -> 0 kd
+ Del9: A9(c!1).D9(a!1) -> 0 kd
+ Del10: A10(c!1).D10(a!1) -> 0 kd
+end reaction rules
+end model
+writeXML()

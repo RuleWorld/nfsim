@@ -6,9 +6,10 @@
 using namespace NFcore;
 
 
-MapGenerator::MapGenerator(unsigned int mappingIndex)
+MapGenerator::MapGenerator(unsigned int mappingIndex, Kind kind)
 {
 	this->mappingIndex = mappingIndex;
+	this->kind = kind;
 }
 
 bool MapGenerator::map(MappingSet *mappingSet, Molecule *molecule)

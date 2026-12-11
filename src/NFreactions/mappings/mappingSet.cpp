@@ -26,10 +26,10 @@ MappingSet::MappingSet(unsigned int id, vector <Transformation *> &transformatio
 				this->isSpeciesDeletion=true;
 
 			// add mapping with component index -1
-			mappings[t] = new Mapping(transformations.at(t)->getType(), -1 );
+			mappings[t] = new Mapping(transformations.at(t)->getType(), -1, transformations.at(t)->isContext() );
 		}
 		else {
-			mappings[t] = new Mapping(transformations.at(t)->getType(), transformations.at(t)->getComponentIndex() );
+			mappings[t] = new Mapping(transformations.at(t)->getType(), transformations.at(t)->getComponentIndex(), transformations.at(t)->isContext() );
 		}
 	}
 }
@@ -136,19 +136,19 @@ bool MappingSet::checkForCollisions( MappingSet * ms1, MappingSet * ms2 )
 
 bool MappingSet::checkForEquality( MappingSet * ms1, MappingSet * ms2 )
 {
-	unsigned int imap;
-	molList.clear();
-	// make a list of molecules pointed to by mappingSet1
-	for ( imap = 0; imap < ms1->n_mappings;  ++imap )
+	// Both mapping sets come from the same reactant, so their mappings line up.
+	// A match that maps molecules to other transformations is another match,
+	// even on the same molecules: NFsim counts the matches a symmetry of the
+	// pattern swaps, such as the two B's of A(b!1,b!2).B(a!1).B(a!2), one by
+	// one, and the rule's symmetry factor makes up for it.  Tags, and mappings
+	// that only find a molecule the rule leaves as it is, are left out:
+	// BioNetGen makes one reaction whichever molecule they find.
+	if ( ms1->n_mappings != ms2->n_mappings ) return false;
+	for ( unsigned int imap = 0; imap < ms1->n_mappings;  ++imap )
 	{
-		molList.push_back( (ms1->mappings)[imap]->getMolecule() );
-	}
-
-	// see if mappingSet2 points to all of the same molecules
-	for ( imap = 0; imap < ms2->n_mappings;  ++imap )
-	{
-		molIter = find( molList.begin(), molList.end(), (ms2->mappings)[imap]->getMolecule() );
-		if ( molIter == molList.end() )
+		if ( (ms1->mappings)[imap]->getType() == TransformationFactory::LOCAL_FUNCTION_REFERENCE ) continue;
+		if ( (ms1->mappings)[imap]->isContext() ) continue;
+		if ( (ms1->mappings)[imap]->getMolecule() != (ms2->mappings)[imap]->getMolecule() )
 		{
 			// found a difference
 			return false;

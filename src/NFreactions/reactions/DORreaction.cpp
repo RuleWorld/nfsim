@@ -266,36 +266,16 @@ void DORRxnClass::remove(Molecule *m, unsigned int reactantPos)
 {
 	if(reactantPos==(unsigned)this->DORreactantIndex) {
 
-		// handle the DOR reactant
+		// handle the DOR reactant; m can hold more than one match
 		int rxnIndex = m->getMoleculeType()->getRxnIndex(this,reactantPos);
-		if(m->getRxnListMappingId(rxnIndex)>=0) {
-			reactantTree->removeMappingSet(m->getRxnListMappingId(rxnIndex));
-			m->setRxnListMappingId(rxnIndex,Molecule::NOT_IN_RXN);
-		}
+		removeAllMatches(m,rxnIndex,reactantTree);
 	} else {
 
 		// handle it normally...
 		ReactantList *rl = reactantLists[reactantPos];
 		int rxnIndex = m->getMoleculeType()->getRxnIndex(this,reactantPos);
-		if(m->getRxnListMappingId(rxnIndex)>=0) {
-			rl->removeMappingSet(m->getRxnListMappingId(rxnIndex));
-			m->setRxnListMappingId(rxnIndex,Molecule::NOT_IN_RXN);
-		}
+		removeAllMatches(m,rxnIndex,rl);
 	}
-}
-
-int DORRxnClass::checkForCollision(Molecule *m, MappingSet* ms, int rxnIndex){
-	
-	const MappingIdSet& tempSet = m->getRxnListMappingSet(rxnIndex);
-	for(MappingIdSet::const_iterator it= tempSet.begin();it!= tempSet.end(); ++it){
-		MappingSet* ms2 = reactantTree->getMappingSet(*it);
-		if(MappingSet::checkForEquality(ms,ms2)){
-			return *it;
-		}
-	}
-	return -1;
-
-
 }
 
 bool DORRxnClass::tryToAdd(Molecule *m, unsigned int reactantPos) {
@@ -315,126 +295,21 @@ bool DORRxnClass::tryToAdd(Molecule *m, unsigned int reactantPos) {
 
 
 		if(reactantTree->getHasClonedMappings()) {
-			while(m->getRxnListMappingId(rxnIndex)>=0) {
-				reactantTree->removeMappingSet(m->getRxnListMappingId(rxnIndex));
-				m->deleteRxnListMappingId(rxnIndex,m->getRxnListMappingId(rxnIndex));
-			}
+			removeAllMatches(m,rxnIndex,reactantTree);
 		}
-		//JJT: keep a list containing those mapping sets that will be deleted
+		//The matches m held go, and each match found now goes in with its rate
+		//factor evaluated afresh, a match m already held included: a tag on a
+		//molecule other than m may read a value that has changed since
 		MappingIdSet deleteMs = m->getRxnListMappingSet(rxnIndex);
-		symmetricMappingSet.clear();
-		if(m->getRxnListMappingId(rxnIndex)>=0) {
-			/* JJT: this branch contains those reactions for which a reaction and a molecule had been mapped together before
-			*  in a previous cycle. However it is not sufficient to just check if they still mapped, it is necessary to see if 
-			*  they still map the same way
-			*  or whether some of the mappings are still valid (or there are new mappings to this reation from molecule <m>)
-			*/
-			
-			MappingSet *ms = reactantTree->pushNextAvailableMappingSet();
-
-			comparisonResult = reactantTemplates[reactantPos]->compare(m,reactantTree,ms,false,&symmetricMappingSet);
-
-			if(!comparisonResult) {
-				reactantTree->removeMappingSet(ms->getId());
-				//JJT: removes any symmetric mapping sets that might have been added since we are not using them
-				for(vector<MappingSet *>::iterator it=symmetricMappingSet.begin();it!=symmetricMappingSet.end();++it){
-					reactantTree->removeMappingSet((*it)->getId());
-				}
-			} else {
-				//JJT: checking if the mapping set we found is new 
-				if (symmetricMappingSet.size() >0){
-					//JJT: delete ms since symmetricMappingSet contains all the mapping information we need
-					reactantTree->removeMappingSet(ms->getId());
-					for(vector<MappingSet *>::iterator it=symmetricMappingSet.begin();it!=symmetricMappingSet.end();++it){
-						int mapIndex = checkForCollision(m,*it,rxnIndex);
-						if(mapIndex >= 0){
-							//JJT: the agent already contains this mapping, so keep  the old one
-							deleteMs.erase(mapIndex);
-							reactantTree->removeMappingSet((*it)->getId());
-						}
-						else{
-							//JJT: new mapping and we are keeping it, so evaluate the function and confirm the push
-							double localFunctionValue = this->evaluateLocalFunctions(*it);
-
-							reactantTree->confirmPush((*it)->getId(),localFunctionValue);
-							m->setRxnListMappingId(rxnIndex,(*it)->getId());
-						}
-
-					}
-
-
-				}
-				else{
-					/*int mapIndex = checkForCollision(m,ms,rxnIndex);
-					if(mapIndex >= 0){
-						deleteMs.erase(mapIndex);
-						reactantTree->removeMappingSet(ms->getId());
-						if (deleteMs.size() == 0)
-							break;
-					}
-					else{*/
-						//m->setRxnListMappingId(rxnIndex,-1);
-						//JJT: If instead the mapping information is a single mapping contained in <ms>...
-						double localFunctionValue = this->evaluateLocalFunctions(ms);
-						reactantTree->confirmPush(ms->getId(),localFunctionValue);
-						m->setRxnListMappingId(rxnIndex,ms->getId());
-						//deleteMs.clear()
-					}
-				
-			}
-
-			for(MappingIdSet::iterator it=deleteMs.begin();it!=deleteMs.end(); ++it){
-				m->deleteRxnListMappingId(rxnIndex,*it);
-				reactantTree->removeMappingSet(*it);
-			}
-
-				//if(!comparisonResult.second)
-				//	break;
-
-			
-			//delete all mappings that were no longer found to match between a molecule and a species
-
-		} else {
-			MappingSet *ms = reactantTree->pushNextAvailableMappingSet();
-
-			comparisonResult = reactantTemplates[reactantPos]->compare(m,reactantTree,ms,false,&symmetricMappingSet);
-			if(!comparisonResult) {
-				reactantTree->removeMappingSet(ms->getId());
-			} else {
-				if (symmetricMappingSet.size() >0){
-					reactantTree->removeMappingSet(ms->getId());
-					for(vector<MappingSet *>::iterator it=symmetricMappingSet.begin();it!=symmetricMappingSet.end();++it){
-						int mapIndex = checkForCollision(m,*it,rxnIndex);
-						if(mapIndex >= 0){
-							//the agent already contains this mapping
-							reactantTree->removeMappingSet((*it)->getId());		
-						}
-						else{
-							//we are keeping it, so evaluate the function and confirm the push
-							double localFunctionValue = this->evaluateLocalFunctions(*it);
-							reactantTree->confirmPush((*it)->getId(),localFunctionValue);
-							m->setRxnListMappingId(rxnIndex,(*it)->getId());
-						}
-
-					}
-				}
-				else{
-					double localFunctionValue = this->evaluateLocalFunctions(ms);
-					reactantTree->confirmPush(ms->getId(),localFunctionValue);
-					m->setRxnListMappingId(rxnIndex,ms->getId());
-					
-				}
-
-				//if(!comparisonResult.second)
-				//	break;
-
-				//m->printDetails();
-				//we are keeping it, so evaluate the function and confirm the push
-				//double localFunctionValue = this->evaluateLocalFunctions(ms);
-				//reactantTree->confirmPush(ms->getId(),localFunctionValue);
-				//m->setRxnListMappingId(rxnIndex,ms->getId());
-			}
-
+		comparisonResult = reactantTemplates[reactantPos]->compareAll(m,reactantTree,symmetricMappingSet);
+		for(vector<MappingSet *>::iterator it=symmetricMappingSet.begin();it!=symmetricMappingSet.end();++it){
+			double localFunctionValue = this->evaluateLocalFunctions(*it);
+			reactantTree->confirmPush((*it)->getId(),localFunctionValue);
+			m->setRxnListMappingId(rxnIndex,(*it)->getId());
+		}
+		for(MappingIdSet::iterator it=deleteMs.begin();it!=deleteMs.end(); ++it){
+			m->deleteRxnListMappingId(rxnIndex,*it);
+			reactantTree->removeMappingSet(*it);
 		}
 	} else {
 
@@ -443,19 +318,15 @@ bool DORRxnClass::tryToAdd(Molecule *m, unsigned int reactantPos) {
 		int rxnIndex = m->getMoleculeType()->getRxnIndex(this,reactantPos);
 
 		if(rl->getHasClonedMappings()) {
-			/*if(m->getRxnListMappingId(rxnIndex)>=0) {
-				rl->removeMappingSet(m->getRxnListMappingId(rxnIndex));
-				m->setRxnListMappingId(rxnIndex,Molecule::NOT_IN_RXN);
-			}*/
-			//JJT: accounting for the fact that we can now have multiple mappings
-			while(m->getRxnListMappingId(rxnIndex)>=0) {
-				rl->removeMappingSet(m->getRxnListMappingId(rxnIndex));
-				m->deleteRxnListMappingId(rxnIndex,m->getRxnListMappingId(rxnIndex));
-			}
+			removeAllMatches(m,rxnIndex,rl);
 		}
 
 		//Here we get the standard update...
-		if(m->getRxnListMappingId(rxnIndex)>=0) //If we are in this reaction...
+		if(reactantMayFork[reactantPos]) {
+			//m can hold more than one match (see BasicRxnClass::tryToAdd())
+			updateListMatches(m,reactantPos,rl,rxnIndex);
+		}
+		else if(m->getRxnListMappingId(rxnIndex)>=0) //If we are in this reaction...
 		{
 			if(!reactantTemplates[reactantPos]->compare(m)) {
 				rl->removeMappingSet(m->getRxnListMappingId(rxnIndex));
@@ -2006,29 +1877,20 @@ void DOR2RxnClass::remove(Molecule *m, unsigned int reactantPos)
 {
 	// removing molecule from a DOR!!
 	if(reactantPos==(unsigned)this->DORreactantIndex1){
-		// handle the DOR reactant1
+		// handle the DOR reactant1; m can hold more than one match
 		int rxnIndex = m->getMoleculeType()->getRxnIndex(this,reactantPos);
-		if(m->getRxnListMappingId(rxnIndex)>=0) {
-			reactantTree1->removeMappingSet(m->getRxnListMappingId(rxnIndex));
-			m->setRxnListMappingId(rxnIndex,Molecule::NOT_IN_RXN);
-		}
+		removeAllMatches(m,rxnIndex,reactantTree1);
 	}
 	else if (reactantPos==(unsigned)this->DORreactantIndex2){
 		// handle the DOR reactant2
 		int rxnIndex = m->getMoleculeType()->getRxnIndex(this,reactantPos);
-		if(m->getRxnListMappingId(rxnIndex)>=0) {
-			reactantTree2->removeMappingSet(m->getRxnListMappingId(rxnIndex));
-			m->setRxnListMappingId(rxnIndex,Molecule::NOT_IN_RXN);
-		}
+		removeAllMatches(m,rxnIndex,reactantTree2);
 	}
 	else {
 		// handle it normally...
 		ReactantList *rl = reactantLists[reactantPos];
 		int rxnIndex = m->getMoleculeType()->getRxnIndex(this,reactantPos);
-		if(m->getRxnListMappingId(rxnIndex)>=0) {
-			rl->removeMappingSet(m->getRxnListMappingId(rxnIndex));
-			m->setRxnListMappingId(rxnIndex,Molecule::NOT_IN_RXN);
-		}
+		removeAllMatches(m,rxnIndex,rl);
 	}
 }
 
@@ -2044,13 +1906,25 @@ bool DOR2RxnClass::tryToAdd(Molecule *m, unsigned int reactantPos) {
 		int rxnIndex = m->getMoleculeType()->getRxnIndex(this,reactantPos);
 
 		if(reactantTree1->getHasClonedMappings()) {
-			if(m->getRxnListMappingId(rxnIndex)>=0) {
-				reactantTree1->removeMappingSet(m->getRxnListMappingId(rxnIndex));
-				m->setRxnListMappingId(rxnIndex,Molecule::NOT_IN_RXN);
-			}
+			removeAllMatches(m,rxnIndex,reactantTree1);
 		}
 
-		if(m->getRxnListMappingId(rxnIndex)>=0) {
+		if(reactantMayFork[reactantPos]) {
+			// m can hold more than one match, each with its rate factor
+			// evaluated afresh (see DORRxnClass::tryToAdd())
+			MappingIdSet deleteMs = m->getRxnListMappingSet(rxnIndex);
+			comparisonResult = reactantTemplates[reactantPos]->compareAll(m,reactantTree1,symmetricMappingSet);
+			for(vector<MappingSet *>::iterator it=symmetricMappingSet.begin();it!=symmetricMappingSet.end();++it){
+				double localFunctionValue = evaluateLocalFunctions1(*it);
+				reactantTree1->confirmPush((*it)->getId(),localFunctionValue);
+				m->setRxnListMappingId(rxnIndex,(*it)->getId());
+			}
+			for(MappingIdSet::iterator it=deleteMs.begin();it!=deleteMs.end(); ++it){
+				m->deleteRxnListMappingId(rxnIndex,*it);
+				reactantTree1->removeMappingSet(*it);
+			}
+		}
+		else if(m->getRxnListMappingId(rxnIndex)>=0) {
 			// was in the tree, so checking if we should remove
 			if(!reactantTemplates[reactantPos]->compare(m)) {
 				// removing
@@ -2078,13 +1952,25 @@ bool DOR2RxnClass::tryToAdd(Molecule *m, unsigned int reactantPos) {
 		int rxnIndex = m->getMoleculeType()->getRxnIndex(this,reactantPos);
 
 		if(reactantTree2->getHasClonedMappings()) {
-			if(m->getRxnListMappingId(rxnIndex)>=0) {
-				reactantTree2->removeMappingSet(m->getRxnListMappingId(rxnIndex));
-				m->setRxnListMappingId(rxnIndex,Molecule::NOT_IN_RXN);
-			}
+			removeAllMatches(m,rxnIndex,reactantTree2);
 		}
 
-		if(m->getRxnListMappingId(rxnIndex)>=0) {
+		if(reactantMayFork[reactantPos]) {
+			// m can hold more than one match, each with its rate factor
+			// evaluated afresh (see DORRxnClass::tryToAdd())
+			MappingIdSet deleteMs = m->getRxnListMappingSet(rxnIndex);
+			comparisonResult = reactantTemplates[reactantPos]->compareAll(m,reactantTree2,symmetricMappingSet);
+			for(vector<MappingSet *>::iterator it=symmetricMappingSet.begin();it!=symmetricMappingSet.end();++it){
+				double localFunctionValue = this->evaluateLocalFunctions2(*it);
+				reactantTree2->confirmPush((*it)->getId(),localFunctionValue);
+				m->setRxnListMappingId(rxnIndex,(*it)->getId());
+			}
+			for(MappingIdSet::iterator it=deleteMs.begin();it!=deleteMs.end(); ++it){
+				m->deleteRxnListMappingId(rxnIndex,*it);
+				reactantTree2->removeMappingSet(*it);
+			}
+		}
+		else if(m->getRxnListMappingId(rxnIndex)>=0) {
 			// was in the tree, so checking if we should remove
 			if(!reactantTemplates[reactantPos]->compare(m)) {
 				// removing
@@ -2112,14 +1998,15 @@ bool DOR2RxnClass::tryToAdd(Molecule *m, unsigned int reactantPos) {
 		int rxnIndex = m->getMoleculeType()->getRxnIndex(this,reactantPos);
 
 		if(rl->getHasClonedMappings()) {
-			if(m->getRxnListMappingId(rxnIndex)>=0) {
-				rl->removeMappingSet(m->getRxnListMappingId(rxnIndex));
-				m->setRxnListMappingId(rxnIndex,Molecule::NOT_IN_RXN);
-			}
+			removeAllMatches(m,rxnIndex,rl);
 		}
 
 		//Here we get the standard update...
-		if(m->getRxnListMappingId(rxnIndex)>=0) //If we are in this reaction...
+		if(reactantMayFork[reactantPos]) {
+			//m can hold more than one match (see BasicRxnClass::tryToAdd())
+			updateListMatches(m,reactantPos,rl,rxnIndex);
+		}
+		else if(m->getRxnListMappingId(rxnIndex)>=0) //If we are in this reaction...
 		{
 			if(!reactantTemplates[reactantPos]->compare(m)) {
 				rl->removeMappingSet(m->getRxnListMappingId(rxnIndex));

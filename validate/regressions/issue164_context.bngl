@@ -1,0 +1,68 @@
+# Context at a repeated site (RuleWorld/nfsim#164). A molecule that a rule
+# deletes around, or that a MoveConnected rule names but does not move, is not
+# changed by the rule, and BioNetGen makes one reaction per complex, at rate
+# k, whichever molecule at a repeated site the rule finds. Each complex below
+# has two such molecules, and each rule must have one match per complex.
+# MoveConnected leaves the molecules the match finds where they are and moves
+# the rest of the complex. In N, U first takes away the Bn with u~1, and the
+# match Cn already held must then find the other Bn, which stays put: no An
+# with x~1 may end with its Bn in PM (Bad). The two seeds put the Bn with u~1
+# at either b site.
+begin model
+begin parameters
+ k 1
+ ku 10
+end parameters
+begin compartments
+ EC 3 1
+ PM 2 1 EC
+ CP 3 1 PM
+end compartments
+begin molecule types
+ Ax(c)
+ Dx(a,b,b)
+ Bx(a)
+ R(l,l,y~0~1)
+ L(r)
+ S(r)
+ R2(s,l,l)
+ L2(r)
+ Cm(a)
+ Am(c,b,b)
+ Bm(a,t~0~1)
+ Cn(a)
+ An(c,b,b,x~0~1,y~0~1)
+ Bn(a,u~0~1)
+end molecule types
+begin seed species
+ @EC:Ax(c!1).Dx(a!1,b!2,b!3).Bx(a!2).Bx(a!3) 50
+ @EC:R(l!1,l!2,y~0).L(r!1).L(r!2) 50
+ @EC:S(r!1).R2(s!1,l!2,l!3).L2(r!2).L2(r!3) 50
+ @EC:Cm(a!1).Am(c!1,b!2,b!3).Bm(a!2,t~0).Bm(a!3,t~0) 50
+ @EC:Cn(a!1).An(c!1,b!2,b!3,x~0,y~0).Bn(a!2,u~1).Bn(a!3,u~0) 50
+ @EC:Cn(a!1).An(c!1,b!2,b!3,x~0,y~1).Bn(a!2,u~0).Bn(a!3,u~1) 50
+end seed species
+begin observables
+ Molecules Dxm Dx()
+ Molecules Rm R()
+ Molecules R2m R2()
+ Molecules Cec Cm()@EC
+ Molecules Cnec Cn()@EC
+ Species Bad An(x~1,b!1).Bn(a!1)@PM
+end observables
+begin reaction rules
+ # Dx goes, and the Bx found survives
+ X: Ax(c!1).Dx(a!1,b!2).Bx(a!2) -> Ax(c) + Bx(a) k DeleteMolecules
+ # R goes, and the L found survives; L must not be the head either, or each
+ # L would hold a match of its own
+ Deg: R(l!1,y~0).L(r!1) -> L(r) k DeleteMolecules
+ # R2 goes from between S and the L2 found
+ Deg2: S(r!1).R2(s!1,l!2).L2(r!2) -> S(r) + L2(r) k DeleteMolecules
+ # Cm moves, and so does the rest of its complex but Am and the Bm found
+ M: Cm(a!1)@EC.Am(c!1,b!2).Bm(a!2,t~0) -> Cm(a!1)@PM.Am(c!1,b!2).Bm(a!2,t~0) k MoveConnected
+ # The Bn with u~1 leaves while Cn is in EC
+ U: Cn(a!1)@EC.An(c!1,b!2,x~0).Bn(a!2,u~1) -> Cn(a!1)@EC.An(c!1,b,x~1) + Bn(a,u~1) ku
+ N: Cn(a!1)@EC.An(c!1,b!2).Bn(a!2) -> Cn(a!1)@PM.An(c!1,b!2).Bn(a!2) k MoveConnected
+end reaction rules
+end model
+writeXML()

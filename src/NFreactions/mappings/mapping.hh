@@ -34,7 +34,7 @@ namespace NFcore
 			 	simulation.
 			    @author Michael Sneddon
 			 */
-			Mapping(unsigned int type, int index);
+			Mapping(unsigned int type, int index, bool context = false);
 
 			/*!
 			 	Destroys this mapping, but does not delete the molecule it is mapped to.
@@ -48,6 +48,11 @@ namespace NFcore
 			    @author Michael Sneddon
 			 */
 			unsigned int getType() const;
+			/*!
+			 	True if the transformation this Mapping serves only finds a molecule
+			 	the rule leaves as it is (Transformation::isContext()).
+			 */
+			bool isContext() const { return context; };
 
 			/*!
 			 	Returns the index into either the binding site or state of the Molecule
@@ -99,6 +104,8 @@ namespace NFcore
 				The index of the binding site or state that this Mapping keeps track of.
 			*/
 			int index;
+
+			bool context;
 
 			/*!
 				A pointer to the Molecule that this Mapping keeps track of.  It can only

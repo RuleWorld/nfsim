@@ -62,9 +62,13 @@ namespace NFcore
 		}
 		int getN_mapGenerators() const { return n_mapGenerators; }
 		MapGenerator * getMapGenerator(int i) const { return mapGenerators[i]; }
-		/* true if one of this template's map generators is not a tag (a
-		   local-function reference), so the rule changes the molecule */
-		bool hasNonTagMapGenerator() const;
+		/* true if one of this template's map generators is for something the
+		   rule does to the molecule: not a tag (a local-function reference),
+		   and not context (a molecule the rule leaves as it is, see
+		   Transformation::isContext()) */
+		bool hasChangeMapGenerator() const;
+		/* true if one of this template's map generators is not context */
+		bool hasNonContextMapGenerator() const;
 		int getN_connectedTo() const { return n_connectedTo; };
 
 		/* functions that allow you to set constraints */
@@ -124,8 +128,9 @@ namespace NFcore
 		bool compareAll(Molecule *m, ReactantContainer *rc, vector<MappingSet*> &matches);
 
 		/* Records, for each symmetric component bonded in the pattern,
-		   whether the templates beyond it hold a map generator, a tag
-		   included, so that compareAll() has to try each site it can map to. */
+		   whether the templates beyond it hold a map generator other than
+		   context, a tag included, so that compareAll() has to try each site
+		   it can map to. */
 		void findSymCompForks();
 		/* true if findSymCompForks() found such a component on this template */
 		bool mayFork() const;

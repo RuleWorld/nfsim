@@ -156,9 +156,17 @@ string TemplateMolecule::getCompartmentId() const {
 }
 
 
-bool TemplateMolecule::hasNonTagMapGenerator() const {
+bool TemplateMolecule::hasChangeMapGenerator() const {
 	for(int i=0; i<n_mapGenerators; i++) {
-		if(!mapGenerators[i]->isTag()) return true;
+		if(!mapGenerators[i]->isTag() && !mapGenerators[i]->isContext()) return true;
+	}
+	return false;
+}
+
+
+bool TemplateMolecule::hasNonContextMapGenerator() const {
+	for(int i=0; i<n_mapGenerators; i++) {
+		if(!mapGenerators[i]->isContext()) return true;
 	}
 	return false;
 }
@@ -172,7 +180,9 @@ void TemplateMolecule::findSymCompForks() {
 		// Go through the templates on the far side of this bond, without
 		// coming back through this one.  A tag there counts too: it has to sit
 		// on a molecule that the sites picked for the other components leave
-		// free.  Matches that differ only in their tags are then merged.
+		// free.  Matches that differ only in their tags are then merged.  A
+		// molecule that the rule leaves as it is does not count: BioNetGen
+		// makes one reaction whichever one it is.
 		vector <TemplateMolecule *> seen(1,this);
 		vector <TemplateMolecule *> toVisit(1,symBondPartner[c]);
 		while(!toVisit.empty() && !symCompMayFork[c]) {
@@ -180,7 +190,7 @@ void TemplateMolecule::findSymCompForks() {
 			toVisit.pop_back();
 			if(find(seen.begin(),seen.end(),t)!=seen.end()) continue;
 			seen.push_back(t);
-			if(t->getN_mapGenerators()>0) symCompMayFork[c]=true;
+			if(t->hasNonContextMapGenerator()) symCompMayFork[c]=true;
 			for(int b=0; b<t->n_bonds; b++) toVisit.push_back(t->bondPartner[b]);
 			for(int k=0; k<t->n_symComps; k++) {
 				if(t->symBondPartner[k]!=0) toVisit.push_back(t->symBondPartner[k]);

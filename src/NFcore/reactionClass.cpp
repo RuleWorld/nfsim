@@ -48,14 +48,15 @@ ReactionClass::ReactionClass(string name, double baseRate, string baseRateParame
 		TemplateMolecule::traverse(curTemplate,tmList,TemplateMolecule::FIND_ALL);
 
 		//First, single out all the templates that have at least one map generator.
-		//A template whose map generators are all tags is passed over if another
-		//one is changed by the rule: matches are kept, and told apart, per head
-		//molecule, so a tagged molecule that two matches share, such as B in
+		//A template whose map generators are all tags, or context (a molecule
+		//the rule leaves as it is), is passed over if another one is changed by
+		//the rule: matches are kept, and told apart, per head molecule, so a
+		//tagged molecule that two matches share, such as B in
 		//A(b!1,s~0).B%x(a!1) when A has two b sites, would hold each of them
 		//(#165).  Matches of a molecule the rule changes are told apart by it.
 		for(int pass=0; pass<2 && hasMapGenerator.empty(); pass++) {
 			for(unsigned int i=0, n=tmList.size(); i<n; i++) {
-				if(pass==0 ? tmList.at(i)->hasNonTagMapGenerator()
+				if(pass==0 ? tmList.at(i)->hasChangeMapGenerator()
 				           : tmList.at(i)->getN_mapGenerators()>0) {
 					hasMapGenerator.push_back(i);
 				}
@@ -396,6 +397,13 @@ void ReactionClass::updateListMatches(Molecule *m, unsigned int reactantPos,
 			}
 		}
 		if(held>=0) {
+			//The molecules its tags and context name may have changed since: take
+			//them from the match just found.  MoveConnected, for one, moves the
+			//molecules of the complex that the match does not name
+			MappingSet *keep = rl->getMappingSet(held);
+			for(unsigned int i=0; i<keep->getNumOfMappings(); i++) {
+				keep->set(i,(*it)->get(i)->getMolecule());
+			}
 			deleteMs.erase(held);
 			rl->removeMappingSet((*it)->getId());
 		} else {

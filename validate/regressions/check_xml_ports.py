@@ -466,11 +466,16 @@ with tempfile.TemporaryDirectory() as temporary:
     # In R12 both b sites of D hold the same B, which is one match. In R13 the
     # rule changes one B and reads a tag on the other, which must be the B the
     # first leaves. Rules Del1-Del10 delete complexes of R1, R8, R9 and R10,
-    # which must take all their matches with them. In issue165 a tag sits on a molecule that
-    # both matches of a pattern share, and must not double them. With -nocslf
-    # a rate factor is not refreshed over the whole complex when a molecule in
-    # it changes, only when its match is made again, as R7's is when Q7 flips
-    # A7; every tag in issue164 is on a molecule, so its rates hold there too.
+    # which must take all their matches with them. In issue165 a tag sits on a
+    # molecule that both matches of a pattern share, and must not double them.
+    # In issue164_context the molecule at the repeated site is one a deletion
+    # leaves or a MoveConnected rule names but does not move, which the rule
+    # does not change, so each rule has one match per complex. When U takes a
+    # Bn away, the match N holds must take the other Bn, or N moves it (Bad).
+    # With -nocslf a rate factor is not refreshed over the whole complex when a
+    # molecule in it changes, only when its match is made again, as R7's is
+    # when Q7 flips A7; every tag in issue164 is on a molecule, so its rates
+    # hold there too.
     fired = {}
     for extra in ((), ('-connect',), ('-nocslf',)):
         for seed in range(1, 6):
@@ -529,6 +534,20 @@ with tempfile.TemporaryDirectory() as temporary:
                 left = 50 - obs['A{0}on'.format(index)]
                 expect(end, name, left, [left], [left])
                 fired[name + '_165'] = fired.get(name + '_165', 0) + end[name]['fired']
+
+            start, end, obs = reaction_lists('issue164_context', seed, extra)
+            for name, left in (('X', obs['Dxm']), ('Deg', obs['Rm']), ('Deg2', obs['R2m']), ('M', obs['Cec'])):
+                expect(start, name, 50, [50])
+                expect(end, name, left, [left])
+                fired[name + '_context'] = fired.get(name + '_context', 0) + end[name]['fired']
+            # BioNetGen writes U as one rule per b site of An
+            expect(start, 'U_sym1', 500, [50])
+            expect(start, 'U_sym2', 500, [50])
+            expect(start, 'N', 100, [100])
+            expect(end, 'N', obs['Cnec'], [obs['Cnec']])
+            assert obs['Bad'] == 0, obs
+            for name in ('U_sym1', 'U_sym2', 'N'):
+                fired[name + '_context'] = fired.get(name + '_context', 0) + end[name]['fired']
     assert all(fired.values()), fired
 
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
@@ -536,4 +555,4 @@ print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling,
       'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '
       '{MatchOnce} Molecules observables counted once per complex, with molecules added between firings and '
       'population and compartment changes counted, the binary output header, and the matches of patterns '
-      'through a repeated site, with and without tags.')
+      'through a repeated site, with and without tags, and with molecules a rule leaves as they are.')

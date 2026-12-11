@@ -204,9 +204,15 @@ namespace NFcore
 	 */
 	class Transformation {
 		public:
-			Transformation(int type) {this->type=type;};
+			Transformation(int type) {this->type=type; this->context=false;};
 			virtual ~Transformation() {};
 			int getType() const { return type; };
+			/* true if the transformation only finds a molecule that the rule leaves
+			   as it is: a survivor of a deleted molecule, or a molecule of a
+			   MoveConnected pattern other than the one moved.  BioNetGen makes
+			   one reaction whichever molecule it finds */
+			bool isContext() const { return context; };
+			void setContext() { context = true; };
 			virtual void apply(Mapping *m, MappingSet **ms) = 0;
 			// AS2023 - alternative call sig to store a log of the transform
 			virtual void apply(Mapping *m, MappingSet **ms, string & logstr) = 0;
@@ -218,6 +224,7 @@ namespace NFcore
 			virtual TemplateMolecule * getTemplateMolecule() const = 0;
 		protected:
 			int type;
+			bool context;
 	};
 
 

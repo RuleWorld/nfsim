@@ -35,7 +35,16 @@ namespace NFcore
 			   in a MappingSet so that we always reuse the same Mapping.
 			    @author Michael Sneddon
 			 */
-			MapGenerator(unsigned int mappingIndex, bool tag = false);
+			/*!
+			   What the Mapping is for: a change the rule makes (or the reactant
+			   it counts), a tag (TAG, a local-function reference such as B%x,
+			   which marks the molecule a local function reads), or a molecule
+			   the rule leaves as it is (CONTEXT, see
+			   Transformation::isContext()).
+			 */
+			enum Kind { CHANGE, TAG, CONTEXT };
+
+			MapGenerator(unsigned int mappingIndex, Kind kind = CHANGE);
 			
 			/*!
 			   Deconstructor that does nothing significant.
@@ -55,12 +64,8 @@ namespace NFcore
 			/*! The index of the Mapping this MapGenerator assigns. */
 			unsigned int getMappingIndex() const { return mappingIndex; };
 
-			/*!
-			   True if the Mapping is a local-function reference (a tag such as
-			   B%x), which marks the molecule a local function reads and does
-			   not change it.
-			 */
-			bool isTag() const { return tag; };
+			bool isTag() const { return kind==TAG; };
+			bool isContext() const { return kind==CONTEXT; };
 		
 		protected:
 			/*!
@@ -69,7 +74,7 @@ namespace NFcore
 			 */
 			unsigned int mappingIndex;
 
-			bool tag;
+			Kind kind;
 	};
 
 }

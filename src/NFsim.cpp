@@ -268,6 +268,9 @@ int runNFsimMain(int argc, char *argv[])
     // Begin Execution
 	bool parsed = false;
 	bool verbose = false;
+	// 1 when an error stops the run, so that a caller such as BioNetGen can
+	// tell (#170)
+	int status = 0;
 	map<string,string> argMap;
 	if(NFinput::parseArguments(argc, const_cast<const char**>(argv), argMap))
 	{
@@ -300,7 +303,7 @@ int runNFsimMain(int argc, char *argv[])
 		//If we are running from a RNF script file...
 		else if(argMap.find("rnf")!=argMap.end()) {
 			cout<<" reading RNF file"<<endl;
-			runRNFscript(argMap,verbose);
+			if(!runRNFscript(argMap,verbose)) status = 1;
 			parsed = true;
 		}
 
@@ -327,8 +330,9 @@ int runNFsimMain(int argc, char *argv[])
 			System *s = initSystemFromFlags(argMap, verbose);
 			if(s!=NULL) {
 				s->seedRNG(chooseSeed(argMap));
-				runFromArgs(s,argMap,verbose);
+				if(!runFromArgs(s,argMap,verbose)) status = 1;
 			}
+			else status = 1;
 			parsed = true;
 			delete s;
 		}
@@ -468,6 +472,7 @@ int runNFsimMain(int argc, char *argv[])
     // If we could not successfully parse the parameters, tell the user
 	if(!parsed) {
 		cout<<"   NFsim could not identify what you wanted to do.\n   Try running NFsim with the -help flag for advice."<<endl;
+		status = 1;
 	}
 
 
@@ -476,7 +481,7 @@ int runNFsimMain(int argc, char *argv[])
     finish = clock();
     time = (double(finish)-double(start))/CLOCKS_PER_SEC;
     cout<<endl<<"done.  Total CPU time: "<< time << "s"<<endl<<endl;
-    return 0;
+    return status;
 }
 
 
@@ -938,7 +943,10 @@ bool runFromArgs(System *s, const map<string,string>& argMap, bool verbose)
 		}
 	}
 
-	if (s->isProfilingEnabled() && !s->writeProfile()) return false;
+	if (s->isProfilingEnabled() && !s->writeProfile()) {
+		cout<<"Error: could not write the profile to '"<<profileIt->second<<"'."<<endl;
+		return false;
+	}
 
 	// save the final list of species, if requested...
 	auto ssIt = argMap.find("ss");

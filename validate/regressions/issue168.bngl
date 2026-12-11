@@ -1,0 +1,51 @@
+# A bimolecular rule in a compartment whose rate law is a function
+# (RuleWorld/nfsim#168). Loading the model sets the rule's volume factor, which
+# computed the rate before the functions were prepared: the load failed, and
+# NFsim exited 0 without simulating. Each rule's rate at the start is kf times
+# the product of its reactant counts over the compartment's size:
+#   R1, a function of parameters:           1e-3 * 1000 * 1000 / V = 500
+#   R2, a function that reads an observable: 1e-3 * 1000 * 1000 / V = 500
+#   R3, on the surface m:                    1e-3 * 1000 * 1000 / S = 1000/3
+begin model
+begin parameters
+ V 2
+ S 3
+ kf 1e-3
+end parameters
+begin compartments
+ c 3 V
+ m 2 S c
+end compartments
+begin molecule types
+ A(b)
+ B(a)
+ G(h)
+ H(g)
+ E(f)
+ F(e)
+end molecule types
+begin seed species
+ A(b)@c 1000
+ B(a)@c 1000
+ G(h)@c 1000
+ H(g)@c 1000
+ E(f)@m 1000
+ F(e)@m 1000
+end seed species
+begin observables
+ Molecules AB A(b!1).B(a!1)
+ Molecules GH G(h!1).H(g!1)
+ Molecules EF E(f!1).F(e!1)
+ Molecules Gt G()
+end observables
+begin functions
+ kfun() kf
+ kobs() kf*Gt/1000
+end functions
+begin reaction rules
+ R1: A(b)@c + B(a)@c -> A(b!1)@c.B(a!1)@c kfun()
+ R2: G(h)@c + H(g)@c -> G(h!1)@c.H(g!1)@c kobs()
+ R3: E(f)@m + F(e)@m -> E(f!1)@m.F(e!1)@m kfun()
+end reaction rules
+end model
+writeXML()

@@ -1091,7 +1091,7 @@ class TestIssueRegressions(unittest.TestCase):
         # with no counts at all: the run crashed (exit 139). A rule with fewer
         # than N reactants read past the counts it had, with a global rate law,
         # a local one, and a FunctionProduct. Each is refused at load, by name,
-        # without a crash. (NFsim exits 0 when it refuses a model at load.)
+        # without a crash, and NFsim exits 1 (#170).
         fixtureDir = os.path.join(nfsimPrePath, "test", "ReactantCount")
         with tempfile.TemporaryDirectory() as tmpdir:
             for name, n in (("reactant_count_zero_order", 1),
@@ -1102,7 +1102,7 @@ class TestIssueRegressions(unittest.TestCase):
                     result, outputPath, text = self._run_reactant_count_fixture(
                         tmpdir, os.path.join(fixtureDir, name + ".xml")
                     )
-                    self.assertIn(result.returncode, (0, 1), "NFsim crashed\n" + text[-2000:])
+                    self.assertEqual(result.returncode, 1, "NFsim crashed or exited 0\n" + text[-2000:])
                     self.assertFalse(os.path.exists(outputPath), "NFsim ran the rule")
                     self.assertIn("which reads reactant_{0}()".format(n), text, text[-2000:])
 

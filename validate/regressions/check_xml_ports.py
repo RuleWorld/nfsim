@@ -1,4 +1,4 @@
-"""Focused XML regressions for RuleWorld/nfsim#102, #104, #106, #107, #115, #160, #162, #163, #164, #165, #167, #168 and #170."""
+"""Focused XML regressions for RuleWorld/nfsim#102, #104, #106, #107, #115, #160, #162, #163, #164, #165, #167, #168, #170 and #173."""
 import pathlib
 import math
 import re
@@ -690,6 +690,31 @@ with tempfile.TemporaryDirectory() as temporary:
             rows = [line for line in output.read_text().splitlines() if line and not line.startswith('#')]
             assert len(rows) == (3 if '-oTimes' in args else 2), (args, rows)
 
+    # A local function of species scope is read at the head, the molecule the
+    # rule's matches are kept under (#173). Its value is kept on every molecule
+    # of the head's type in the species, and when it changes, each of them is
+    # updated in turn and re-evaluates the matches it heads, so only the head's
+    # copy is sure to be current. When the tag was on a molecule the rule does
+    # not change, the function was read there. If that molecule was of another
+    # type, every evaluation threw an exception, which made the run slow, and
+    # with a tag on each of two reactants nothing caught it and NFsim stopped;
+    # otherwise the rate went stale. Each rule's rate, before and after the
+    # run, is the one its fixture's observables give.
+    for name, start, expected in (
+            ('issue173', {'_R1': 1500, '_R2': 1500},
+             lambda row: {'_R1': row['Cu'] + row['CuR1'], '_R2': row['Rs0'] + row['Rs0m1']}),
+            ('issue173_head', {'_R1': 1200, '_R2': 900},
+             lambda row: {'_R1': row['Ry0'] + row['Ry0P1'] + row['Ry0m1'], '_R2': row['M'] + row['Mm1']}),
+            ('issue173_pair', {'_R1': 22500},
+             lambda row: {'_R1': (row['Bf'] + row['BfA1']) * (row['Df'] + row['DfC1'])})):
+        for extra in ((), ('-connect',)):
+            for seed in range(1, 6):
+                first, last, obs = reaction_lists(name, seed, extra)
+                for reactions, values in ((first, start), (last, expected(obs))):
+                    for rule, value in values.items():
+                        assert math.isclose(reactions[rule]['a'], value, rel_tol=1e-9), \
+                            (name, extra, seed, rule, reactions[rule], obs)
+
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
       'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '
@@ -697,4 +722,5 @@ print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling,
       'population and compartment changes counted, the binary output header, the matches of patterns '
       'through a repeated site, with and without tags, and with molecules a rule leaves as they are, rate '
       'laws not computed while setup or a reset counts molecules, a function rate law on a bimolecular rule '
-      'in a compartment, and a nonzero exit status when an error stops the run.')
+      'in a compartment, a nonzero exit status when an error stops the run, and a local function of '
+      'species scope read at the head molecule of each match.')

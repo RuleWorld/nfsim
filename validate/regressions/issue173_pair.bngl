@@ -1,0 +1,39 @@
+# A rule with a local function of species scope on each reactant, each tagged
+# on a molecule the rule does not change (RuleWorld/nfsim#173). Reading each
+# function at the tagged molecule threw an exception that nothing caught, and
+# NFsim stopped at the first rate it computed. f(x) is 1, plus 1 when the A of
+# the complex is s~1, and g(y) the same for C, so the rule's rate is
+# (Bf + BfA1) * (Df + DfC1): 150 * 150 at the start.
+begin model
+begin molecule types
+ A(b,s~0~1)
+ B(a,t)
+ C(d,s~0~1)
+ D(c,t)
+end molecule types
+begin seed species
+ A(b!1,s~1).B(a!1,t) 50
+ A(b!1,s~0).B(a!1,t) 50
+ C(d!1,s~1).D(c!1,t) 50
+ C(d!1,s~0).D(c!1,t) 50
+end seed species
+begin observables
+ Molecules Bf B(t)
+ Molecules BfA1 A(b!1,s~1).B(a!1,t)
+ Molecules Df D(t)
+ Molecules DfC1 C(d!1,s~1).D(c!1,t)
+ Molecules As1 A(s~1)
+ Molecules Cs1 C(s~1)
+end observables
+begin functions
+ f(x) 1+As1(x)
+ g(y) 1+Cs1(y)
+end functions
+begin reaction rules
+ %x::A(b!1).B(a!1,t) + %y::C(d!1).D(c!1,t) -> A(b!1).B(a!1,t!2).C(d!3).D(c!3,t!2) FunctionProduct("f(x)","g(y)")
+ B(t!1).D(t!1) -> B(t) + D(t) 1e4
+ A(s~0) <-> A(s~1) 1,1
+ C(s~0) <-> C(s~1) 1,1
+end reaction rules
+end model
+writeXML()

@@ -1,0 +1,47 @@
+# A local function of species scope must be read at the molecule the rule's
+# matches are kept under, the head (RuleWorld/nfsim#173). Its value is kept on
+# every molecule of the head's type in the species, and when it changes, each
+# of them is updated in turn and re-evaluates the matches it heads, so only
+# the head's copy is sure to be current for this rule.
+# In the first rule the tag is on the R the rule does not change, and the head
+# is the other R. In the second the tag is on K, and of the two C's the rule
+# changes, the head is C(s!2), with fewer symmetric bonds, not the first.
+# f(x) is 1, plus 1 for each R of the complex with m~1, so the first rule's
+# rate is Ry0 + Ry0P1 + Ry0m1: 800 + 200 + 200 at the start. g(x) is 1, plus
+# 1 when the K of the complex is m~1, so the second rule's rate is M + Mm1:
+# 600 + 300 at the start.
+begin model
+begin molecule types
+ R(d,y~0~P,m~0~1)
+ K(a,b,m~0~1)
+ C(r,r,s,p~u~P)
+end molecule types
+begin seed species
+ R(d!1,y~0,m~0).R(d!1,y~0,m~0) 200
+ R(d!1,y~0,m~1).R(d!1,y~0,m~0) 200
+ K(a!2,b!1,m~0).C(r!1,r,s,p~u).C(r,r,s!2,p~u) 300
+ K(a!2,b!1,m~1).C(r!1,r,s,p~u).C(r,r,s!2,p~u) 300
+end seed species
+begin observables
+ Molecules Ry0 R(d!1,y~0).R(d!1)
+ Molecules Ry0P1 R(d!1,y~0).R(d!1,m~1)
+ Molecules Ry0m1 R(d!1,y~0,m~1).R(d!1)
+ Molecules Rm1 R(m~1)
+ Molecules M C(r!1,p~u).K(b!1,a!2).C(s!2,p~u)
+ Molecules Mm1 C(r!1,p~u).K(b!1,a!2,m~1).C(s!2,p~u)
+ Molecules Km1 K(m~1)
+end observables
+begin functions
+ f(x) 1+Rm1(x)
+ g(x) 1+Km1(x)
+end functions
+begin reaction rules
+ %x::R(d!1).R(d!1,y~0) -> %x::R(d!1).R(d!1,y~P) f(x)
+ %x::K(a!2,b!1).C(r!1,p~u).C(s!2,p~u) -> %x::K(a!2,b!1).C(r!1,p~P).C(s!2,p~P) g(x)
+ R(y~P) -> R(y~0) 1
+ C(p~P) -> C(p~u) 1
+ R(m~0) <-> R(m~1) 1,1
+ K(m~0) <-> K(m~1) 1,1
+end reaction rules
+end model
+writeXML()

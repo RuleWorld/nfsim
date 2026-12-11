@@ -1,0 +1,42 @@
+# A local function of species scope whose tag is on a molecule the rule does
+# not change (RuleWorld/nfsim#173). The function's value is kept on the
+# molecules of the type of each rule's head, the molecule its matches are kept
+# under: C for the first rule, since it changes C, and R for the second. The
+# first rule read the function at the tagged R. Since the second rule keeps
+# the value on R, nothing was thrown, but R's copy is not sure to be current
+# when C re-evaluates the first rule's matches, so the first rule read a stale
+# copy, and its rate was 0 at the start.
+# f(x) is kCat times 1, plus 1 when the R of the complex is m~1, so with
+# kCat = 1 the first rule's rate is Cu + CuR1, and the second's Rs0 + Rs0m1.
+# Both are 1000 + 500 at the start.
+begin model
+begin parameters
+ kCat 1
+end parameters
+begin molecule types
+ R(a,m~0~1,s~0~1)
+ C(r,p~u~P)
+end molecule types
+begin seed species
+ R(a!1,m~1,s~0).C(r!1,p~u) 500
+ R(a!1,m~0,s~0).C(r!1,p~u) 500
+end seed species
+begin observables
+ Molecules Cu C(p~u)
+ Molecules CuR1 R(a!1,m~1).C(r!1,p~u)
+ Molecules Rs0 R(s~0)
+ Molecules Rs0m1 R(s~0,m~1)
+ Molecules Rm1 R(m~1)
+end observables
+begin functions
+ f(x) kCat*(1+Rm1(x))
+end functions
+begin reaction rules
+ %x::R(a!1).C(r!1,p~u) -> %x::R(a!1).C(r!1,p~P) f(x)
+ %x::R(a!1,s~0).C(r!1) -> %x::R(a!1,s~1).C(r!1) f(x)
+ C(p~P) -> C(p~u) 1
+ R(s~1) -> R(s~0) 1
+ R(m~0) <-> R(m~1) 1,1
+end reaction rules
+end model
+writeXML()

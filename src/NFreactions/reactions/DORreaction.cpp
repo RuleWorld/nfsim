@@ -8,6 +8,26 @@
 using namespace std;
 using namespace NFcore;
 
+
+// The mapping a local function of species scope is read at: the head's.  The
+// function's value is kept on the molecules of the head template's type (see
+// the calls to addTypeIMoleculeDependency() below).  When it changes, each of
+// them is given the new value and then re-evaluates the matches it heads
+// (Molecule::updateDORRxnValues), so the head's copy is current when its
+// matches are re-evaluated and another molecule's copy may not be.  Since #171
+// the head is a template the rule changes, and one the rule only tags is
+// passed over (#165), so the tag can be on another molecule than the head.
+// Read at the tag, the function threw a LocalFunctionException at every
+// evaluation when the tagged molecule was of another type, which DORRxnClass
+// caught and DOR2RxnClass did not, and gave a stale rate when it was not
+// (#173).  Every map generator of the head maps the head molecule, which is in
+// the species the tag names.
+static int speciesScopeMapping(TemplateMolecule *head, int tagMapping)
+{
+	if(head->getN_mapGenerators()==0) return tagMapping;
+	return (int)head->getMapGenerator(0)->getMappingIndex();
+}
+
 namespace {
 
 /* Species are loaded before reaction rules, so compact EnergyPattern rules
@@ -120,6 +140,9 @@ DORRxnClass::DORRxnClass(
 					argIndexIntoMappingSet[i] =  k;
 					argMappedMolecule[i] = 0;
 					argScope[i] = lfr->getFunctionScope();
+					if(argScope[i]==LocalFunction::SPECIES) {
+						argIndexIntoMappingSet[i] = speciesScopeMapping(reactantTemplates[DORreactantIndex],k);
+					}
 
 					hasMatched[k]=true;
 					match=true;
@@ -1712,6 +1735,9 @@ DOR2RxnClass::DOR2RxnClass(
 					argIndexIntoMappingSet1[i] =  k;
 					argMappedMolecule1[i] = 0;
 					argScope1[i] = lfr->getFunctionScope();
+					if(argScope1[i]==LocalFunction::SPECIES) {
+						argIndexIntoMappingSet1[i] = speciesScopeMapping(reactantTemplates[DORreactantIndex1],k);
+					}
 
 					hasMatched1[k]=true;
 					match=true;
@@ -1773,6 +1799,9 @@ DOR2RxnClass::DOR2RxnClass(
 					argIndexIntoMappingSet2[i] =  k;
 					argMappedMolecule2[i] = 0;
 					argScope2[i] = lfr->getFunctionScope();
+					if(argScope2[i]==LocalFunction::SPECIES) {
+						argIndexIntoMappingSet2[i] = speciesScopeMapping(reactantTemplates[DORreactantIndex2],k);
+					}
 
 					hasMatched2[k]=true;
 					match=true;

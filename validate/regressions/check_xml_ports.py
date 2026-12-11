@@ -698,15 +698,20 @@ with tempfile.TemporaryDirectory() as temporary:
     # not change, the function was read there. If that molecule was of another
     # type, every evaluation threw an exception, which made the run slow, and
     # with a tag on each of two reactants nothing caught it and NFsim stopped;
-    # otherwise the rate went stale. Each rule's rate, before and after the
-    # run, is the one its fixture's observables give.
+    # otherwise the rate went stale. A function read with species scope must
+    # also be marked to be kept current on its species, and when a rate law
+    # also read a function with molecule scope, the one marked could be the
+    # other one. Each rule's rate, before and after the run, is the one its
+    # fixture's observables give.
     for name, start, expected in (
             ('issue173', {'_R1': 1500, '_R2': 1500},
              lambda row: {'_R1': row['Cu'] + row['CuR1'], '_R2': row['Rs0'] + row['Rs0m1']}),
             ('issue173_head', {'_R1': 1200, '_R2': 900},
              lambda row: {'_R1': row['Ry0'] + row['Ry0P1'] + row['Ry0m1'], '_R2': row['M'] + row['Mm1']}),
             ('issue173_pair', {'_R1': 22500},
-             lambda row: {'_R1': (row['Bf'] + row['BfA1']) * (row['Df'] + row['DfC1'])})):
+             lambda row: {'_R1': (row['Bf'] + row['BfA1']) * (row['Df'] + row['DfC1'])}),
+            ('issue173_mixed', {'_R1': 2250},
+             lambda row: {'_R1': row['Cu'] + row['CuR1'] + row['Cuq1'] + row['CuR1q1']})):
         for extra in ((), ('-connect',)):
             for seed in range(1, 6):
                 first, last, obs = reaction_lists(name, seed, extra)
@@ -723,4 +728,5 @@ print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling,
       'through a repeated site, with and without tags, and with molecules a rule leaves as they are, rate '
       'laws not computed while setup or a reset counts molecules, a function rate law on a bimolecular rule '
       'in a compartment, a nonzero exit status when an error stops the run, and a local function of '
-      'species scope read at the head molecule of each match.')
+      'species scope read at the head molecule of each match and kept current when the rate law also reads one '
+      'of molecule scope.')

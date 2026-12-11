@@ -1,0 +1,41 @@
+# A rate law that reads one local function with species scope and another
+# with molecule scope (RuleWorld/nfsim#173). A function read with species
+# scope is only kept current on its species when it is marked for it, and the
+# rule marked the function whose reference read argument 0, not the one read
+# with species scope. The order BNG writes a rate law's arguments in varies
+# from run to run; in the XML here the molecule tag y is first, so f was not
+# marked, its value went stale as R changed, and the rule's rate went with it.
+# f(x) is 1, plus 1 when the R of the complex is m~1, and g(y) is 1, plus 1
+# when the C itself is q~1, so the rule's rate is Cu + CuR1 + Cuq1 + CuR1q1:
+# 1000 + 500 + 500 + 250 at the start.
+begin model
+begin molecule types
+ R(a,m~0~1)
+ C(r,p~u~P,q~0~1)
+end molecule types
+begin seed species
+ R(a!1,m~1).C(r!1,p~u,q~1) 250
+ R(a!1,m~1).C(r!1,p~u,q~0) 250
+ R(a!1,m~0).C(r!1,p~u,q~1) 250
+ R(a!1,m~0).C(r!1,p~u,q~0) 250
+end seed species
+begin observables
+ Molecules Cu C(p~u)
+ Molecules CuR1 R(a!1,m~1).C(r!1,p~u)
+ Molecules Cuq1 C(p~u,q~1)
+ Molecules CuR1q1 R(a!1,m~1).C(r!1,p~u,q~1)
+ Molecules Rm1 R(m~1)
+ Molecules Cq1 C(q~1)
+end observables
+begin functions
+ f(x) 1+Rm1(x)
+ g(y) 1+Cq1(y)
+end functions
+begin reaction rules
+ %x::R(a!1).C(r!1,p~u)%y -> %x::R(a!1).C(r!1,p~P)%y f(x)*g(y)
+ C(p~P) -> C(p~u) 1
+ R(m~0) <-> R(m~1) 1,1
+ C(q~0) <-> C(q~1) 1,1
+end reaction rules
+end model
+writeXML()

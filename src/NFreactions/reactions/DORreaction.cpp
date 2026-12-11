@@ -199,7 +199,7 @@ DORRxnClass::DORRxnClass(
 	//Add type I molecule dependencies, so that when this function
 	//is reevaluated on a molecule, the molecule knows to update this reaction.
 	//This is only necessary for the DOR reactant.
-	cf->addTypeIMoleculeDependency( reactantTemplates[DORreactantIndex]->getMoleculeType() );
+	cf->addTypeIMoleculeDependency( reactantTemplates[DORreactantIndex]->getMoleculeType(), argScope );
 
 }
 
@@ -1862,8 +1862,8 @@ DOR2RxnClass::DOR2RxnClass(
 	//Add type I molecule dependencies, so that when this function
 	//is reevaluated on a molecule, the molecule knows to update this reaction.
 	//This is only necessary for the DOR reactants.
-	cf1->addTypeIMoleculeDependency( reactantTemplates[DORreactantIndex1]->getMoleculeType() );
-	cf2->addTypeIMoleculeDependency( reactantTemplates[DORreactantIndex2]->getMoleculeType() );
+	cf1->addTypeIMoleculeDependency( reactantTemplates[DORreactantIndex1]->getMoleculeType(), argScope1 );
+	cf2->addTypeIMoleculeDependency( reactantTemplates[DORreactantIndex2]->getMoleculeType(), argScope2 );
 
 }
 

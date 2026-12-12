@@ -473,6 +473,10 @@ BasicRxnClass::BasicRxnClass(string name, double baseRate, string baseRateName, 
 		reactantLists[r]=(new ReactantList(r,transformationSet,25,this->system));
 	
 	this->connectivityFlag = s->getConnectivityFlag();
+	this->ruleMonkeyFastHomodimer = (n_reactants == 2
+		&& !reactantMayFork[0] && !reactantMayFork[1]
+		&& reactantTemplates[0] != 0 && reactantTemplates[1] != 0
+		&& reactantTemplates[0]->hasIdenticalSingleMoleculePattern(reactantTemplates[1]));
 }
 
 
@@ -697,8 +701,12 @@ double BasicRxnClass::ruleMonkeyCombinationCount() const
 			int size1 = reactantLists[1]->size();
 			if (size0 == 0 || size1 == 0) return 0.0;
 
-			// Fast O(1) path: each molecule has at most one match per slot.
-			if (!reactantLists[0]->getHasClonedMappings()
+			// Fast O(1) path: only valid when both reactant templates are identical
+			// single-molecule patterns with no symmetric or disjoint components,
+			// guaranteeing each molecule has at most one mapping and both lists
+			// contain the exact same set of molecules.
+			if (ruleMonkeyFastHomodimer
+			    && !reactantLists[0]->getHasClonedMappings()
 			    && !reactantLists[1]->getHasClonedMappings()
 			    && size0 == size1) {
 				double n = (double)size0;

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <iostream>
 #include <sstream>
 
@@ -2458,4 +2459,48 @@ bool TemplateMolecule::isMoleculeTypeAndComponentPresent(MoleculeType * mt, int 
 	}
 	
 	return false;
+}
+
+bool TemplateMolecule::hasIdenticalSingleMoleculePattern(const TemplateMolecule *other) const {
+	if (other == 0) return false;
+	if (this->moleculeType != other->moleculeType) return false;
+	if (this->compartment != other->compartment) return false;
+	if (this->n_bonds != 0 || other->n_bonds != 0) return false;
+	if (this->n_symComps != 0 || other->n_symComps != 0) return false;
+	if (this->n_connectedTo != 0 || other->n_connectedTo != 0) return false;
+
+	auto sameIntSet = [](const int *a, int na, const int *b, int nb) {
+		std::vector<int> va(a, a + na);
+		std::vector<int> vb(b, b + nb);
+		std::sort(va.begin(), va.end());
+		va.erase(std::unique(va.begin(), va.end()), va.end());
+		std::sort(vb.begin(), vb.end());
+		vb.erase(std::unique(vb.begin(), vb.end()), vb.end());
+		return va == vb;
+	};
+	auto samePairSet = [](const int *a1, const int *a2, int na,
+	                      const int *b1, const int *b2, int nb) {
+		std::vector<std::pair<int, int> > va;
+		va.reserve(na);
+		for (int i = 0; i < na; ++i) va.push_back(std::make_pair(a1[i], a2[i]));
+		std::vector<std::pair<int, int> > vb;
+		vb.reserve(nb);
+		for (int i = 0; i < nb; ++i) vb.push_back(std::make_pair(b1[i], b2[i]));
+		std::sort(va.begin(), va.end());
+		va.erase(std::unique(va.begin(), va.end()), va.end());
+		std::sort(vb.begin(), vb.end());
+		vb.erase(std::unique(vb.begin(), vb.end()), vb.end());
+		return va == vb;
+	};
+
+	if (!sameIntSet(this->emptyComps, this->n_emptyComps,
+	                other->emptyComps, other->n_emptyComps)) return false;
+	if (!sameIntSet(this->occupiedComps, this->n_occupiedComps,
+	                other->occupiedComps, other->n_occupiedComps)) return false;
+	if (!samePairSet(this->compStateConstraint_Comp, this->compStateConstraint_Constraint, this->n_compStateConstraint,
+	                 other->compStateConstraint_Comp, other->compStateConstraint_Constraint, other->n_compStateConstraint)) return false;
+	if (!samePairSet(this->compStateExclusion_Comp, this->compStateExclusion_Exclusion, this->n_compStateExclusion,
+	                 other->compStateExclusion_Comp, other->compStateExclusion_Exclusion, other->n_compStateExclusion)) return false;
+
+	return true;
 }

@@ -3,6 +3,10 @@
 
 
 #include "reaction.hh"
+#include <array>
+#include <cmath>
+#include <functional>
+#include <unordered_map>
 
 
 using namespace std;
@@ -43,6 +47,10 @@ FunctionalRxnClass::FunctionalRxnClass(string name, CompositeFunction *cf, Trans
 FunctionalRxnClass::~FunctionalRxnClass() {};
 
 double FunctionalRxnClass::update_a() {
+	if (useRuleMonkey) {
+		a = exactRuleMonkey_a();
+		return a;
+	}
 	//cout<<"udpating a"<<endl;
 	if(this->onTheFlyObservables==false) {
 		cerr<<"Warning!!  You have on the fly observables turned off, but you are using functional\n";
@@ -212,16 +220,91 @@ void MMRxnClass::resetBaseRateFromSystemParamter() {
 
 double FunctionalRxnClass::exactRuleMonkey_a()
 {
-	return update_a();
+	if(this->onTheFlyObservables==false) {
+		cerr<<"Warning!!  You have on the fly observables turned off, but you are using functional\n";
+		cerr<<"reactions which depend on observables.  Therefore, you cannot turn off onTheFlyObservables!\n";
+		cerr<<"exiting now."<<endl;
+		exit(1);
+	}
+
+	double rate = 0.0;
+	if(gf!=0) {
+		if(gf->fileFunc==true) {
+			gf->fileUpdate();
+		}
+		rate = FuncFactory::Eval(gf->p);
+	} else if(cf!=0) {
+		if (reactantCountBuffer.size() != n_reactants) {
+			reactantCountBuffer.resize(n_reactants);
+		}
+		for(unsigned int r=0; r<n_reactants; r++) {
+			reactantCountBuffer[r] = (int)getReactantCount(r);
+		}
+		int *reactantCountsPtr = (n_reactants > 0) ? &reactantCountBuffer[0] : 0;
+		rate = cf->evaluateOn(0,0, reactantCountsPtr, n_reactants);
+	} else {
+		cout<<"Error!  Functional rxn is not properly initialized, but is being used!"<<endl;
+		exit(1);
+	}
+
+	rate *= this->volumeConversionFactor;
+	if (!this->totalRateFlag) {
+		rate *= this->baseRate;
+	}
+
+	if (!std::isfinite(rate) || rate < 0.0) {
+		cerr<<"Error: RuleMonkey mode refused invalid rate ("<<rate<<") for functional rxn '"<<name<<"'."<<endl;
+		exit(1);
+	}
+
+	if (this->totalRateFlag) {
+		for(unsigned int i=0; i<n_reactants; i++) {
+			if(getCorrectedReactantCount(i)==0) {
+				return 0.0;
+			}
+		}
+		return rate;
+	}
+
+	return rate * ruleMonkeyCombinationCount();
 }
 
 double MMRxnClass::exactRuleMonkey_a()
 {
-	return update_a();
+	// Match RuleMonkey 3.x (compute_propensity MM branch):
+	//   - Apply symmetry_factor to the transformed reactant count (usually S).
+	//   - Refuse negative or non-finite Km / kcat.
+	//   - Handle the Km == 0 removable singularity as kcat * min(S, E).
+	//   - Use the conjugate quadratic form when S - Km - E < 0.
+	bool symOnEnzyme = contextCountsPerComplex[0] && !contextCountsPerComplex[1];
+	double S = (double)getCorrectedReactantCount(0) * (symOnEnzyme ? 1.0 : this->baseRate);
+	double E = (double)getCorrectedReactantCount(1) * (symOnEnzyme ? this->baseRate : 1.0);
+	if (S <= 0.0 || E <= 0.0) {
+		sFree = 0.0;
+		return 0.0;
+	}
+	if (!std::isfinite(Km) || Km < 0.0 || !std::isfinite(kcat) || kcat < 0.0) {
+		cerr<<"Error: RuleMonkey mode refused invalid Michaelis-Menten parameters (kcat="
+		    <<kcat<<", Km="<<Km<<") for rxn '"<<name<<"'."<<endl;
+		exit(1);
+	}
+	if (Km == 0.0) {
+		sFree = (S > E) ? (S - E) : 0.0;
+		return kcat * std::min(S, E);
+	}
+	double b = S - Km - E;
+	double q = std::sqrt(b*b + 4.0*Km*S);
+	sFree = (b >= 0.0) ? (0.5 * (b + q)) : ((2.0 * Km * S) / (q - b));
+	if (Km + sFree <= 0.0) return 0.0;
+	return kcat * sFree * E / (Km + sFree);
 }
 
 double MMRxnClass::update_a()
 {
+	if (useRuleMonkey) {
+		a = exactRuleMonkey_a();
+		return a;
+	}
 	// See FunctionalRxnClass::update_a() -- an MMRxnClass is likewise built with
 	// baseRate=1 and never calls setBaseRate(), so baseRate carries the reaction
 	// center symmetry correction.  BNG emits symmetry_factor with an MM rate law
@@ -390,8 +473,6 @@ BasicRxnClass::BasicRxnClass(string name, double baseRate, string baseRateName, 
 		reactantLists[r]=(new ReactantList(r,transformationSet,25,this->system));
 	
 	this->connectivityFlag = s->getConnectivityFlag();
-	
-	msPairBuffer = new MappingSet*[2];
 }
 
 
@@ -421,8 +502,6 @@ BasicRxnClass::~BasicRxnClass()
 		delete reactantLists[r];
 	}
 	delete [] reactantLists;
-	
-	delete [] msPairBuffer;
 }
 
 void BasicRxnClass::init()
@@ -533,6 +612,194 @@ void BasicRxnClass::notifyRateFactorChange(Molecule * m, int reactantIndex, int 
 	exit(1);
 }
 
+namespace {
+
+static const int kRuleMonkeyMaxNarySlots = 6;
+static const int kRuleMonkeyMaxDistinctRetries = 64;
+
+struct NaryPartitionRM {
+	double mu;
+	std::vector<unsigned int> blocks;
+};
+
+static int popcountMaskRM(unsigned int v) {
+	int c = 0;
+	for (; v != 0; v &= (v - 1)) ++c;
+	return c;
+}
+
+static const std::vector<NaryPartitionRM>& getNaryPartitionsRM(int n) {
+	static std::vector<NaryPartitionRM> cache[kRuleMonkeyMaxNarySlots + 1];
+	if (!cache[n].empty()) return cache[n];
+
+	std::vector<NaryPartitionRM> out;
+	std::vector<int> blockOf(n, 0);
+	std::function<void(int, int)> rec = [&](int idx, int nBlocks) {
+		if (idx == n) {
+			NaryPartitionRM p;
+			p.blocks.assign(nBlocks, 0);
+			for (int i = 0; i < n; ++i)
+				p.blocks[blockOf[i]] |= (1u << i);
+			p.mu = 1.0;
+			for (size_t bi = 0; bi < p.blocks.size(); ++bi) {
+				int sz = popcountMaskRM(p.blocks[bi]);
+				double term = ((sz - 1) % 2 == 0) ? 1.0 : -1.0;
+				for (int f = 2; f <= sz - 1; ++f) term *= f;
+				p.mu *= term;
+			}
+			out.push_back(p);
+			return;
+		}
+		for (int b = 0; b < nBlocks; ++b) {
+			blockOf[idx] = b;
+			rec(idx + 1, nBlocks);
+		}
+		blockOf[idx] = nBlocks;
+		rec(idx + 1, nBlocks + 1);
+	};
+	rec(0, 0);
+	cache[n] = out;
+	return cache[n];
+}
+
+} // anonymous namespace
+
+bool BasicRxnClass::isRuleMonkeySameComponents() const
+{
+	if (n_reactants != 2) return false;
+	if (isPopulationType[0] || isPopulationType[1]) return false;
+	if (contextCountsPerComplex[0] || contextCountsPerComplex[1]) return false;
+	if (reactantTemplates[0]->getMoleculeType() != reactantTemplates[1]->getMoleculeType())
+		return false;
+	return transformationSet->hasSymBindingTransform()
+	    || (transformationSet->usingSymmetryFactor()
+	        && transformationSet->getSymmetryFactor() < 1.0);
+}
+
+double BasicRxnClass::ruleMonkeyCombinationCount() const
+{
+	if (n_reactants == 0) {
+		return 1.0;
+	}
+	if (n_reactants == 1) {
+		return (double)getCorrectedReactantCount(0);
+	}
+	if (n_reactants == 2) {
+		// Match RuleMonkey 3.x (compute_propensity):
+		//   - For same_components homodimers (A + A on the same component),
+		//     analytically deflate self-molecule pairs: (N0 * N1 - sum_m c0(m)*c1(m)).
+		//     (baseRate already carries the 0.5 symmetry factor.)
+		//   - For all other bimolecular rules, use the product of reactant counts;
+		//     same-molecule and same-complex pairs (under -cb/-bscb) are rejected
+		//     at fire time as null events by TransformationSet::checkMolecularity().
+		if (isRuleMonkeySameComponents()) {
+			int size0 = reactantLists[0]->size();
+			int size1 = reactantLists[1]->size();
+			if (size0 == 0 || size1 == 0) return 0.0;
+
+			// Fast O(1) path: each molecule has at most one match per slot.
+			if (!reactantLists[0]->getHasClonedMappings()
+			    && !reactantLists[1]->getHasClonedMappings()
+			    && size0 == size1) {
+				double n = (double)size0;
+				return n * (n - 1.0);
+			}
+
+			// Multi-site homodimer (e.g., A(b,b) + A(b,b)): O(N) sum_m c0(m)*c1(m).
+			static thread_local std::unordered_map<Molecule*, std::pair<int, int> > molCounts;
+			molCounts.clear();
+			for (int i = 0; i < size0; ++i) {
+				MappingSet *ms = reactantLists[0]->getMappingSetByIndex(i);
+				if (ms && ms->getNumOfMappings() > 0 && ms->get(0) && ms->get(0)->getMolecule()) {
+					molCounts[ms->get(0)->getMolecule()].first++;
+				}
+			}
+			for (int j = 0; j < size1; ++j) {
+				MappingSet *ms = reactantLists[1]->getMappingSetByIndex(j);
+				if (ms && ms->getNumOfMappings() > 0 && ms->get(0) && ms->get(0)->getMolecule()) {
+					molCounts[ms->get(0)->getMolecule()].second++;
+				}
+			}
+			double sameMolPairs = 0.0;
+			for (auto it = molCounts.begin(); it != molCounts.end(); ++it) {
+				sameMolPairs += (double)it->second.first * (double)it->second.second;
+			}
+			double valid = (double)size0 * (double)size1 - sameMolPairs;
+			return (valid > 0.0) ? valid : 0.0;
+		}
+		return (double)getCorrectedReactantCount(0) * (double)getCorrectedReactantCount(1);
+	}
+
+	// N-ary (3 <= n_reactants <= 6) without population types:
+	// Match RuleMonkey 3.x nary_distinct_sum using Mobius inversion on the
+	// partition lattice over distinct seed molecules.
+	bool hasPop = false;
+	for (unsigned int i = 0; i < n_reactants; ++i) {
+		if (isPopulationType[i]) { hasPop = true; break; }
+	}
+	if (!hasPop && (int)n_reactants <= kRuleMonkeyMaxNarySlots) {
+		const int n = (int)n_reactants;
+		static thread_local std::unordered_map<Molecule*, std::array<int, kRuleMonkeyMaxNarySlots> > slotCounts;
+		static thread_local std::vector<MappingSet*> reps;
+		slotCounts.clear();
+
+		for (int s = 0; s < n; ++s) {
+			collectReactantRepresentatives(reactantLists[s], contextCountsPerComplex[s], reps);
+			if (reps.empty()) return 0.0;
+			for (size_t i = 0; i < reps.size(); ++i) {
+				MappingSet *ms = reps[i];
+				if (ms && ms->getNumOfMappings() > 0 && ms->get(0) && ms->get(0)->getMolecule()) {
+					Molecule *m = ms->get(0)->getMolecule();
+					auto it = slotCounts.find(m);
+					if (it == slotCounts.end()) {
+						std::array<int, kRuleMonkeyMaxNarySlots> arr;
+						arr.fill(0);
+						arr[s] = 1;
+						slotCounts.emplace(m, arr);
+					} else {
+						it->second[s]++;
+					}
+				}
+			}
+		}
+
+		const unsigned int maskCount = (1u << n);
+		double subsetTotals[1u << kRuleMonkeyMaxNarySlots];
+		for (unsigned int mask = 0; mask < maskCount; ++mask) subsetTotals[mask] = 0.0;
+
+		for (auto it = slotCounts.begin(); it != slotCounts.end(); ++it) {
+			const auto &arr = it->second;
+			for (unsigned int mask = 1; mask < maskCount; ++mask) {
+				double prod = 1.0;
+				for (int s = 0; s < n; ++s) {
+					if (mask & (1u << s)) {
+						if (arr[s] == 0) { prod = 0.0; break; }
+						prod *= (double)arr[s];
+					}
+				}
+				subsetTotals[mask] += prod;
+			}
+		}
+
+		const std::vector<NaryPartitionRM>& partitions = getNaryPartitionsRM(n);
+		double distinctTuples = 0.0;
+		for (size_t pi = 0; pi < partitions.size(); ++pi) {
+			double term = partitions[pi].mu;
+			for (size_t bi = 0; bi < partitions[pi].blocks.size(); ++bi) {
+				term *= subsetTotals[partitions[pi].blocks[bi]];
+			}
+			distinctTuples += term;
+		}
+		return (distinctTuples > 0.0) ? distinctTuples : 0.0;
+	}
+
+	double validCombinations = 1.0;
+	for(unsigned int i=0; i<n_reactants; i++) {
+		validCombinations *= (double)getCorrectedReactantCount(i);
+	}
+	return validCombinations;
+}
+
 double BasicRxnClass::exactRuleMonkey_a()
 {
 	if(this->totalRateFlag) {
@@ -543,47 +810,7 @@ double BasicRxnClass::exactRuleMonkey_a()
 		return exact_a;
 	}
 
-	double validCombinations = 0.0;
-	if (n_reactants == 0) {
-		validCombinations = 1.0;
-	} else if (n_reactants == 1) {
-		validCombinations = getCorrectedReactantCount(0);
-	} else if (n_reactants == 2) {
-		// Exact calculation: subtract null events.  Enumerate one representative
-		// per complex for a reactant the rule does not transform, so both the
-		// total and the invalid pairs subtracted from it are counted on the same
-		// footing as getCorrectedReactantCount(); for every other reactant this
-		// is still every live mapping set, and the arithmetic is unchanged.
-		static thread_local std::vector<MappingSet*> reps0, reps1;
-		collectReactantRepresentatives(reactantLists[0], contextCountsPerComplex[0], reps0);
-		collectReactantRepresentatives(reactantLists[1], contextCountsPerComplex[1], reps1);
-
-		// Use raw counts here because invalid self-pairs are removed explicitly below.
-		double totalCombinations = (double)reps0.size() * (double)reps1.size();
-		double invalidCombinations = 0;
-
-		for (size_t i = 0; i < reps0.size(); ++i) {
-			msPairBuffer[0] = reps0[i];
-			for (size_t j = 0; j < reps1.size(); ++j) {
-				msPairBuffer[1] = reps1[j];
-
-				// check for collision
-				if (!transformationSet->checkMolecularity(msPairBuffer)) {
-					invalidCombinations++;
-				}
-			}
-		}
-		validCombinations = totalCombinations - invalidCombinations;
-		if (validCombinations < 0) validCombinations = 0;
-	} else {
-		// fallback to standard approximation
-		validCombinations = 1.0;
-		for(unsigned int i=0; i<n_reactants; i++) {
-			validCombinations *= getCorrectedReactantCount(i);
-		}
-	}
-
-	return validCombinations * baseRate;
+	return ruleMonkeyCombinationCount() * baseRate;
 }
 
 double BasicRxnClass::update_a()
@@ -659,53 +886,67 @@ void BasicRxnClass::printFullDetails() const
 
 void BasicRxnClass::pickRuleMonkeyMappingSets(double random_A_number) const
 {
-	if (n_reactants != 2 || totalRateFlag) {
-		for(unsigned int i=0; i<n_reactants; i++) {
-			if ( isPopulationType[i] ) {
-				reactantLists[i]->pickRandomFromPopulation(mappingSet[i], system->getRNG());
+	auto pickSlot = [&](unsigned int i) {
+		if (isPopulationType[i]) {
+			reactantLists[i]->pickRandomFromPopulation(mappingSet[i], system->getRNG());
+		} else if (contextCountsPerComplex[i] && reactantLists[i]->mayShareComplexes()) {
+			static thread_local std::vector<MappingSet*> reps;
+			collectReactantRepresentatives(reactantLists[i], true, reps);
+			if (!reps.empty()) {
+				int idx = system->getRNG().random_int(0, (int)reps.size());
+				mappingSet[i] = reps[idx];
 			} else {
 				reactantLists[i]->pickRandom(mappingSet[i], system->getRNG());
 			}
+		} else {
+			reactantLists[i]->pickRandom(mappingSet[i], system->getRNG());
+		}
+	};
+
+	if (!totalRateFlag && n_reactants == 2 && isRuleMonkeySameComponents()) {
+		// Match RuleMonkey 3.x select_reactants (same_components path):
+		// propensity deflated same-molecule pairs analytically, so retry until
+		// two distinct seed molecules are drawn (up to kRuleMonkeyMaxDistinctRetries).
+		for (int retry = 0; retry < kRuleMonkeyMaxDistinctRetries; ++retry) {
+			pickSlot(0);
+			pickSlot(1);
+			Molecule *m0 = (mappingSet[0] && mappingSet[0]->getNumOfMappings() > 0 && mappingSet[0]->get(0))
+			                   ? mappingSet[0]->get(0)->getMolecule() : 0;
+			Molecule *m1 = (mappingSet[1] && mappingSet[1]->getNumOfMappings() > 0 && mappingSet[1]->get(0))
+			                   ? mappingSet[1]->get(0)->getMolecule() : 0;
+			if (m0 != 0 && m1 != 0 && m0 != m1) return;
 		}
 		return;
 	}
 
-	// For molecularity=2, we have to find a valid pair (no null events)
-	int size0 = getReactantCount(0);
-	int size1 = getReactantCount(1);
-	
-	validPairsBuffer.clear();
-	for (int i = 0; i < size0; ++i) {
-		msPairBuffer[0] = reactantLists[0]->getMappingSet(i);
-		for (int j = 0; j < size1; ++j) {
-			msPairBuffer[1] = reactantLists[1]->getMappingSet(j);
-			
-			if (transformationSet->checkMolecularity(msPairBuffer)) {
-				validPairsBuffer.push_back(make_pair(i, j));
+	if (!totalRateFlag && n_reactants >= 3 && (int)n_reactants <= kRuleMonkeyMaxNarySlots) {
+		bool hasPop = false;
+		for (unsigned int i = 0; i < n_reactants; ++i) {
+			if (isPopulationType[i]) { hasPop = true; break; }
+		}
+		if (!hasPop) {
+			for (int retry = 0; retry < kRuleMonkeyMaxDistinctRetries; ++retry) {
+				bool allDistinct = true;
+				for (unsigned int i = 0; i < n_reactants; ++i) {
+					pickSlot(i);
+					Molecule *mi = (mappingSet[i] && mappingSet[i]->getNumOfMappings() > 0 && mappingSet[i]->get(0))
+					                   ? mappingSet[i]->get(0)->getMolecule() : 0;
+					if (mi == 0) { allDistinct = false; break; }
+					for (unsigned int j = 0; j < i; ++j) {
+						Molecule *mj = mappingSet[j]->get(0)->getMolecule();
+						if (mi == mj) { allDistinct = false; break; }
+					}
+					if (!allDistinct) break;
+				}
+				if (allDistinct) return;
 			}
+			return;
 		}
 	}
-	
-	if (validPairsBuffer.empty()) {
-		// Safety fallback: this should be unreachable when exactRuleMonkey_a() > 0.
-		// If reached, preserve legacy behavior by allowing the standard chooser path.
-		for(unsigned int i=0; i<n_reactants; i++) {
-			if ( isPopulationType[i] ) {
-				reactantLists[i]->pickRandomFromPopulation(mappingSet[i], system->getRNG());
-			} else {
-				reactantLists[i]->pickRandom(mappingSet[i], system->getRNG());
-			}
-		}
-		return;
+
+	for (unsigned int i = 0; i < n_reactants; ++i) {
+		pickSlot(i);
 	}
-	
-	// Select a valid pair
-	int selectedIndex = system->getRNG().random_int(0, validPairsBuffer.size());
-	int i = validPairsBuffer[selectedIndex].first;
-	int j = validPairsBuffer[selectedIndex].second;
-	
-	mappingSet[0] = reactantLists[0]->getMappingSet(i);
-	mappingSet[1] = reactantLists[1]->getMappingSet(j);
 }
 
 

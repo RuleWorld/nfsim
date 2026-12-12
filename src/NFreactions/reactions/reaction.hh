@@ -61,6 +61,8 @@ namespace NFcore
 				protected:
 					virtual void pickRuleMonkeyMappingSets(double randNumber) const;
 					virtual double exactRuleMonkey_a();
+					bool isRuleMonkeySameComponents() const;
+					double ruleMonkeyCombinationCount() const;
 
 		protected:
 			virtual void pickMappingSets(double randNumber) const;
@@ -68,11 +70,6 @@ namespace NFcore
 			bool connectivityFlag;
 
 			ReactantList **reactantLists;
-
-
-				// RuleMonkey buffers to avoid heap allocations
-				MappingSet **msPairBuffer;
-				mutable vector<pair<int, int> > validPairsBuffer;
 	};
 
 
@@ -178,16 +175,11 @@ namespace NFcore
 					virtual double exactRuleMonkey_a();
 
 		protected:
-			MappingSet **msPairBuffer;
-			mutable vector<pair<int, int> > validPairsBuffer;
-
 			virtual double evaluateLocalFunctions(MappingSet *ms);
 
 			virtual void pickMappingSets(double randNumber) const;
 
 			virtual double pickLocalFunctionParameter(MappingSet *ms, int, MoleculeType **, int, int*);
-
-			mutable vector<double> validWeightsBuffer;
 
 			ReactantList **reactantLists;
 			ReactantTree *reactantTree;
@@ -250,7 +242,7 @@ namespace NFcore
 				return compactForwardPartnerPropensity;
 			}
 			virtual bool supportsCompactPartnerPoolScale() const {
-				return compactForwardPartnerPropensity && !useRuleMonkey;
+				return compactForwardPartnerPropensity;
 			}
 			virtual CompactPartnerPool *getCompactPartnerPool() const {
 				return partnerPool;
@@ -380,15 +372,10 @@ namespace NFcore
 				virtual double exactRuleMonkey_a();
 
 		protected:
-			MappingSet **msPairBuffer;
-			mutable vector<pair<int, int> > validPairsBuffer;
-
 			virtual double evaluateLocalFunctions1(MappingSet *ms);
 			virtual double evaluateLocalFunctions2(MappingSet *ms);
 
 			virtual void pickMappingSets(double randNumber) const;
-
-			mutable vector<double> validWeightsBuffer;
 
 			ReactantList **reactantLists;
 			ReactantTree *reactantTree1;

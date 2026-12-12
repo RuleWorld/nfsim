@@ -477,14 +477,21 @@ void ReactionClass::setBaseRate(double newBaseRate,string newBaseRateName) {
 void ReactionClass::resetBaseRateFromSystemParamter() {
 
 	if(!this->baseRateParameterName.empty()) {
+		double parameterRate = system->getParameter(this->baseRateParameterName);
+		if (parameterRate < 0) {
+			cerr << "Error: reaction '" << name << "' rate constant parameter '"
+				 << this->baseRateParameterName << "' cannot be negative (value: "
+				 << parameterRate << "). Quitting." << endl;
+			exit(1);
+		}
 		if ( transformationSet->usingSymmetryFactor() ) {
-			this->baseRate = transformationSet->getSymmetryFactor() * system->getParameter(this->baseRateParameterName);
+			this->baseRate = transformationSet->getSymmetryFactor() * parameterRate;
 		}
 		else if (isDimerStyle) {
-			this->baseRate = 0.5 * system->getParameter(this->baseRateParameterName);
+			this->baseRate = 0.5 * parameterRate;
 		}
 		else {
-			this->baseRate=system->getParameter(this->baseRateParameterName);
+			this->baseRate = parameterRate;
 		}
 		this->baseRate *= reactantVolumeConversionFactor;
 		if (reactantVolumeScaling) reactantUnscaledBaseRate = this->baseRate / reactantVolumeConversionFactor;

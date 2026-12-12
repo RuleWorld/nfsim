@@ -74,6 +74,7 @@ namespace NFcore
 			virtual void pickMappingSets(double randNumber) const;
 			// AS-6/22
 			bool connectivityFlag;
+			bool ruleMonkeyFastHomodimer;
 
 			ReactantList **reactantLists;
 	};

@@ -3013,6 +3013,305 @@ class TestIssueRegressions(unittest.TestCase):
         self.assertEqual(rows[-1][1], 1.0)
         self.assertIn("Null events: 0", proc.stdout)
 
+    def test_rulemonkey_multisite_homodimer(self):
+        # Multi-site homodimer A(b,b) + A(b,b) -> A(b!1,b).A(b!1,b) (symmetry_factor=0.5).
+        # Each free A(b,b) has 2 mappings in each reactant list, so the O(1) n*(n-1)
+        # fast path must NOT be taken:
+        #  - With 1 free A(b,b), valid distinct-molecule pairs = 2*2 - 2*2 = 0
+        #    (no reaction and 0 null events).
+        #  - With 2 free A(b,b) and kon=1.0, valid pairs = 4*4 - (2*2 + 2*2) = 8,
+        #    so exact propensity is 0.5 * 1.0 * 8 = 4.0 (not 0.5 * 4 * 3 = 6.0).
+        def make_xml(count):
+            return f"""<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3" level="3" version="1">
+  <model id="rm_multisite_homodimer">
+    <ListOfParameters>
+      <Parameter id="kon" type="Constant" value="1.0"/>
+    </ListOfParameters>
+    <ListOfMoleculeTypes>
+      <MoleculeType id="A">
+        <ListOfComponentTypes>
+          <ComponentType id="b"/>
+          <ComponentType id="b"/>
+        </ListOfComponentTypes>
+      </MoleculeType>
+    </ListOfMoleculeTypes>
+    <ListOfCompartments/>
+    <ListOfSpecies>
+      <Species id="S1" concentration="{count}" name="A(b,b)">
+        <ListOfMolecules>
+          <Molecule id="S1_M1" name="A">
+            <ListOfComponents>
+              <Component id="S1_M1_C1" name="b" numberOfBonds="0"/>
+              <Component id="S1_M1_C2" name="b" numberOfBonds="0"/>
+            </ListOfComponents>
+          </Molecule>
+        </ListOfMolecules>
+      </Species>
+    </ListOfSpecies>
+    <ListOfReactionRules>
+      <ReactionRule id="RR1" name="dimer_bb" symmetry_factor="0.5">
+        <ListOfReactantPatterns>
+          <ReactantPattern id="RR1_RP1">
+            <ListOfMolecules>
+              <Molecule id="RR1_RP1_M1" name="A">
+                <ListOfComponents>
+                  <Component id="RR1_RP1_M1_C1" name="b" numberOfBonds="0"/>
+                  <Component id="RR1_RP1_M1_C2" name="b" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ReactantPattern>
+          <ReactantPattern id="RR1_RP2">
+            <ListOfMolecules>
+              <Molecule id="RR1_RP2_M1" name="A">
+                <ListOfComponents>
+                  <Component id="RR1_RP2_M1_C1" name="b" numberOfBonds="0"/>
+                  <Component id="RR1_RP2_M1_C2" name="b" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ReactantPattern>
+        </ListOfReactantPatterns>
+        <ListOfProductPatterns>
+          <ProductPattern id="RR1_PP1">
+            <ListOfMolecules>
+              <Molecule id="RR1_PP1_M1" name="A">
+                <ListOfComponents>
+                  <Component id="RR1_PP1_M1_C1" name="b" numberOfBonds="1"/>
+                  <Component id="RR1_PP1_M1_C2" name="b" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+              <Molecule id="RR1_PP1_M2" name="A">
+                <ListOfComponents>
+                  <Component id="RR1_PP1_M2_C1" name="b" numberOfBonds="1"/>
+                  <Component id="RR1_PP1_M2_C2" name="b" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+            <ListOfBonds>
+              <Bond id="RR1_PP1_B1" site1="RR1_PP1_M1_C1" site2="RR1_PP1_M2_C1"/>
+            </ListOfBonds>
+          </ProductPattern>
+        </ListOfProductPatterns>
+        <RateLaw id="RR1_RateLaw" type="Ele" totalrate="0">
+          <ListOfRateConstants><RateConstant value="kon"/></ListOfRateConstants>
+        </RateLaw>
+        <Map>
+          <MapItem sourceID="RR1_RP1_M1" targetID="RR1_PP1_M1"/>
+          <MapItem sourceID="RR1_RP1_M1_C1" targetID="RR1_PP1_M1_C1"/>
+          <MapItem sourceID="RR1_RP1_M1_C2" targetID="RR1_PP1_M1_C2"/>
+          <MapItem sourceID="RR1_RP2_M1" targetID="RR1_PP1_M2"/>
+          <MapItem sourceID="RR1_RP2_M1_C1" targetID="RR1_PP1_M2_C1"/>
+          <MapItem sourceID="RR1_RP2_M1_C2" targetID="RR1_PP1_M2_C2"/>
+        </Map>
+        <ListOfOperations>
+          <AddBond site1="RR1_RP1_M1_C1" site2="RR1_RP2_M1_C1"/>
+        </ListOfOperations>
+      </ReactionRule>
+    </ListOfReactionRules>
+    <ListOfObservables>
+      <Observable id="O1" name="Afree" type="Molecules">
+        <ListOfPatterns>
+          <Pattern id="O1_P1">
+            <ListOfMolecules>
+              <Molecule id="O1_P1_M1" name="A">
+                <ListOfComponents>
+                  <Component id="O1_P1_M1_C1" name="b" numberOfBonds="0"/>
+                  <Component id="O1_P1_M1_C2" name="b" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </Pattern>
+        </ListOfPatterns>
+      </Observable>
+    </ListOfObservables>
+    <ListOfFunctions/>
+  </model>
+</sbml>
+"""
+        # 1 free A(b,b): propensity must be 0 (no dimerization, 0 null events).
+        xml1 = os.path.join(mfolder, "rm_multisite_homodimer_1.xml")
+        out1 = os.path.join(mfolder, "rm_multisite_homodimer_1_nf.gdat")
+        with open(xml1, "w") as f:
+            f.write(make_xml(1))
+        proc1 = subprocess.run(
+            [nfsimPath, "-xml", xml1, "-o", out1, "-sim", "10", "-oSteps", "1", "-seed", "1", "-rm", "-cb"],
+            capture_output=True, text=True
+        )
+        self.assertEqual(proc1.returncode, 0, proc1.stderr)
+        rows1 = np.atleast_2d(np.loadtxt(out1, comments="#"))
+        self.assertGreater(rows1[-1][1], 0.0)
+        self.assertIn("Null events: 0", proc1.stdout)
+
+        # 2 free A(b,b): exact first-dimerization propensity is a = 4.0 (not 6.0).
+        # At t = 0.25, P(dimerized) = 1 - exp(-1.0) ~= 0.6321 (vs 1 - exp(-1.5) ~= 0.7769).
+        xml2 = os.path.join(mfolder, "rm_multisite_homodimer_2.xml")
+        out2 = os.path.join(mfolder, "rm_multisite_homodimer_2_nf.gdat")
+        with open(xml2, "w") as f:
+            f.write(make_xml(2))
+        n_trials = 300
+        dimerized = 0
+        for seed in range(1, n_trials + 1):
+            self._run_nfsim_xml(xml2, out2, f"-sim 0.25 -oSteps 1 -seed {seed} -rm -cb")
+            rows2 = np.atleast_2d(np.loadtxt(out2, comments="#"))
+            if rows2[-1][1] == 0.0:
+                dimerized += 1
+        frac = dimerized / float(n_trials)
+        expected = 1.0 - np.exp(-1.0)
+        se = np.sqrt(expected * (1.0 - expected) / n_trials)
+        self.assertLess(
+            abs(frac - expected), 4.0 * se,
+            f"Multi-site homodimer dimerization fraction {frac:.3f} disagrees with "
+            f"exact propensity a=4 (expected {expected:.3f} +/- {4.0*se:.3f})"
+        )
+
+    def test_rulemonkey_asymmetric_reactants_with_symmetry_factor(self):
+        # Asymmetric reactants with product symmetry (symmetry_factor < 1.0):
+        # A(x~0,b) + A(x~1,b) -> A(x~1,b!1).A(x~1,b!1).
+        # With 1 A(x~0,b) and 1 A(x~1,b), size0 == size1 == 1, yet the two reactant
+        # sets are disjoint so valid pairs = 1*1 - 0 = 1 (NOT 1*(1-1) = 0).
+        xml_asym = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3" level="3" version="1">
+  <model id="rm_asym_sym_factor">
+    <ListOfParameters>
+      <Parameter id="kon" type="Constant" value="1.0"/>
+    </ListOfParameters>
+    <ListOfMoleculeTypes>
+      <MoleculeType id="A">
+        <ListOfComponentTypes>
+          <ComponentType id="x">
+            <ListOfAllowedStates>
+              <AllowedState id="0"/>
+              <AllowedState id="1"/>
+            </ListOfAllowedStates>
+          </ComponentType>
+          <ComponentType id="b"/>
+        </ListOfComponentTypes>
+      </MoleculeType>
+    </ListOfMoleculeTypes>
+    <ListOfCompartments/>
+    <ListOfSpecies>
+      <Species id="S1" concentration="1" name="A(x~0,b)">
+        <ListOfMolecules>
+          <Molecule id="S1_M1" name="A">
+            <ListOfComponents>
+              <Component id="S1_M1_C1" name="x" state="0" numberOfBonds="0"/>
+              <Component id="S1_M1_C2" name="b" numberOfBonds="0"/>
+            </ListOfComponents>
+          </Molecule>
+        </ListOfMolecules>
+      </Species>
+      <Species id="S2" concentration="1" name="A(x~1,b)">
+        <ListOfMolecules>
+          <Molecule id="S2_M1" name="A">
+            <ListOfComponents>
+              <Component id="S2_M1_C1" name="x" state="1" numberOfBonds="0"/>
+              <Component id="S2_M1_C2" name="b" numberOfBonds="0"/>
+            </ListOfComponents>
+          </Molecule>
+        </ListOfMolecules>
+      </Species>
+    </ListOfSpecies>
+    <ListOfReactionRules>
+      <ReactionRule id="RR1" name="asym_dimer" symmetry_factor="0.5">
+        <ListOfReactantPatterns>
+          <ReactantPattern id="RR1_RP1">
+            <ListOfMolecules>
+              <Molecule id="RR1_RP1_M1" name="A">
+                <ListOfComponents>
+                  <Component id="RR1_RP1_M1_C1" name="x" state="0" numberOfBonds="0"/>
+                  <Component id="RR1_RP1_M1_C2" name="b" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ReactantPattern>
+          <ReactantPattern id="RR1_RP2">
+            <ListOfMolecules>
+              <Molecule id="RR1_RP2_M1" name="A">
+                <ListOfComponents>
+                  <Component id="RR1_RP2_M1_C1" name="x" state="1" numberOfBonds="0"/>
+                  <Component id="RR1_RP2_M1_C2" name="b" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </ReactantPattern>
+        </ListOfReactantPatterns>
+        <ListOfProductPatterns>
+          <ProductPattern id="RR1_PP1">
+            <ListOfMolecules>
+              <Molecule id="RR1_PP1_M1" name="A">
+                <ListOfComponents>
+                  <Component id="RR1_PP1_M1_C1" name="x" state="1" numberOfBonds="0"/>
+                  <Component id="RR1_PP1_M1_C2" name="b" numberOfBonds="1"/>
+                </ListOfComponents>
+              </Molecule>
+              <Molecule id="RR1_PP1_M2" name="A">
+                <ListOfComponents>
+                  <Component id="RR1_PP1_M2_C1" name="x" state="1" numberOfBonds="0"/>
+                  <Component id="RR1_PP1_M2_C2" name="b" numberOfBonds="1"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+            <ListOfBonds>
+              <Bond id="RR1_PP1_B1" site1="RR1_PP1_M1_C2" site2="RR1_PP1_M2_C2"/>
+            </ListOfBonds>
+          </ProductPattern>
+        </ListOfProductPatterns>
+        <RateLaw id="RR1_RateLaw" type="Ele" totalrate="0">
+          <ListOfRateConstants><RateConstant value="kon"/></ListOfRateConstants>
+        </RateLaw>
+        <Map>
+          <MapItem sourceID="RR1_RP1_M1" targetID="RR1_PP1_M1"/>
+          <MapItem sourceID="RR1_RP1_M1_C1" targetID="RR1_PP1_M1_C1"/>
+          <MapItem sourceID="RR1_RP1_M1_C2" targetID="RR1_PP1_M1_C2"/>
+          <MapItem sourceID="RR1_RP2_M1" targetID="RR1_PP1_M2"/>
+          <MapItem sourceID="RR1_RP2_M1_C1" targetID="RR1_PP1_M2_C1"/>
+          <MapItem sourceID="RR1_RP2_M1_C2" targetID="RR1_PP1_M2_C2"/>
+        </Map>
+        <ListOfOperations>
+          <StateChange site="RR1_RP1_M1_C1" finalState="1"/>
+          <AddBond site1="RR1_RP1_M1_C2" site2="RR1_RP2_M1_C2"/>
+        </ListOfOperations>
+      </ReactionRule>
+    </ListOfReactionRules>
+    <ListOfObservables>
+      <Observable id="O1" name="Afree0" type="Molecules">
+        <ListOfPatterns>
+          <Pattern id="O1_P1">
+            <ListOfMolecules>
+              <Molecule id="O1_P1_M1" name="A">
+                <ListOfComponents>
+                  <Component id="O1_P1_M1_C1" name="x" state="0" numberOfBonds="0"/>
+                  <Component id="O1_P1_M1_C2" name="b" numberOfBonds="0"/>
+                </ListOfComponents>
+              </Molecule>
+            </ListOfMolecules>
+          </Pattern>
+        </ListOfPatterns>
+      </Observable>
+    </ListOfObservables>
+    <ListOfFunctions/>
+  </model>
+</sbml>
+"""
+        xmlPath = os.path.join(mfolder, "rm_asym_sym_factor.xml")
+        outPath = os.path.join(mfolder, "rm_asym_sym_factor_nf.gdat")
+        with open(xmlPath, "w") as f:
+            f.write(xml_asym)
+        fired = 0
+        for seed in range(1, 21):
+            proc = subprocess.run(
+                [nfsimPath, "-xml", xmlPath, "-o", outPath, "-sim", "20", "-oSteps", "1", "-seed", str(seed), "-rm"],
+                capture_output=True, text=True
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("Null events: 0", proc.stdout)
+            rows = np.atleast_2d(np.loadtxt(outPath, comments="#"))
+            if rows[-1][1] == 0.0:
+                fired += 1
+        self.assertEqual(fired, 20, f"Expected asymmetric dimerization to fire in 20/20 seeds, got {fired}/20")
+
     def test_invalid_symmetry_factor_throws(self):
         # We need an xml with an invalid symmetry_factor attribute.
         # We can create a simple model xml and manually add symmetry_factor="0" to a ReactionRule.

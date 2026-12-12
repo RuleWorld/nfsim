@@ -322,17 +322,13 @@ bool ReactionClass::dependsOnComplexMembership() const {
 	for (unsigned int i=0; i<n_reactants; i++) {
 		if (matchOncePerReactant[i] || contextCountsPerComplex[i]) return true;
 	}
-	// RuleMonkey's exact propensity leaves out reactant pairs in one complex.
-	if (useRuleMonkey && n_reactants > 1) return true;
 	return false;
 }
 
 bool ReactionClass::dependsOnComplexTopology() const {
-	// RuleMonkey's exact propensity also runs the rule's product-side checks
-	// on each reactant pair, and whether a "+" separates its products depends
-	// on rings inside the complex, which any bond change can open or close.
-	return useRuleMonkey && n_reactants > 1 &&
-			transformationSet->hasProductSideChecks();
+	// RuleMonkey 3.x does not enumerate pair-level product-side topology checks
+	// inside update_a(); those are enforced at fire time via checkMolecularity().
+	return false;
 }
 
 bool ReactionClass::hasMoveConnectedTransform() const {

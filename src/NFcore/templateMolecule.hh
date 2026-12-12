@@ -160,6 +160,14 @@ namespace NFcore
 		 */
 		bool sharesSpecifiedComponentWith(TemplateMolecule* tm);
 
+		/* True iff both templates are single-molecule patterns with no bonds,
+		 * no symmetric components, and no disjoint parts, and impose the exact
+		 * same molecule-type, compartment, bond-state, and component-state
+		 * constraints — guaranteeing at most one mapping per molecule and
+		 * identical matched molecule sets.
+		 */
+		bool hasIdenticalSingleMoleculePattern(const TemplateMolecule *other) const;
+
 
 		//////////////////////////////////////////////////////////////////////////////////////////////
 		//returns false if they are not symmetric, or true if they are

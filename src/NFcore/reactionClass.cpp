@@ -385,6 +385,8 @@ bool ReactionClass::isReactionConnected(ReactionClass * rxn) {
 void ReactionClass::updateListMatches(Molecule *m, unsigned int reactantPos,
 		ReactantList *rl, int rxnIndex)
 {
+	uint64_t savedMutationGen = rl->getMutationGen();
+	bool anyRealChange = false;
 	MappingIdSet deleteMs = m->getRxnListMappingSet(rxnIndex);
 	comparisonResult = reactantTemplates[reactantPos]->compareAll(m,rl,symmetricMappingSet);
 	for(vector<MappingSet *>::iterator it=symmetricMappingSet.begin(); it!=symmetricMappingSet.end(); ++it) {
@@ -408,11 +410,18 @@ void ReactionClass::updateListMatches(Molecule *m, unsigned int reactantPos,
 			rl->removeMappingSet((*it)->getId());
 		} else {
 			m->setRxnListMappingId(rxnIndex,(*it)->getId());
+			anyRealChange = true;
 		}
 	}
 	for(MappingIdSet::iterator old=deleteMs.begin(); old!=deleteMs.end(); ++old) {
 		rl->removeMappingSet(*old);
 		m->deleteRxnListMappingId(rxnIndex,*old);
+		anyRealChange = true;
+	}
+	// If no match was added or removed, restore mutationGen so the cached
+	// distinct-complex count stays valid (#156).
+	if (!anyRealChange) {
+		rl->restoreMutationGen(savedMutationGen);
 	}
 }
 
@@ -874,6 +883,7 @@ string ReactionClass::fire(double random_A_number, bool track) {
 	//  This will also create new molecules, as required.  As a side effect,
 	//  deleted molecules will be removed from observables.
 	// AS2023 - if tracking is turned on, transform needs a string to build up
+	uint64_t topoGenBefore = this->system->getComplexTopologyGeneration();
 	string logstr;
 	if (this->system->getReactionTrackingStatus()) {
 		logstr = this->transformationSet->transform(this->mappingSet, true);
@@ -1043,10 +1053,19 @@ string ReactionClass::fire(double random_A_number, bool track) {
 	}
 	if (deferMembershipPropensityUpdates)
 		this->system->endDeferredMembershipPropensityUpdates();
+	// Replenish fixed species inside the firing's deferred-propensity hold so
+	// rates that read fixed species or multiple observables are evaluated once
+	// from the post-replenishment state (#167).
+	this->system->replenishFixedSpeciesInFiring();
 	// The products are counted again and are in their reactions: compute what
 	// was held, from this state.
 	if (this->onTheFlyObservables)
 		this->system->endDeferredFiringPropensityUpdates();
+	// If this firing split or merged any complexes, refresh rules with
+	// pure-context per-complex reactants even if they lie beyond UTL (#116 part 1).
+	if (this->system->getComplexTopologyGeneration() != topoGenBefore) {
+		this->system->updateComplexCountDependentReactions();
+	}
 	if (profileMembership)
 		system->recordProfileMembershipPhase(
 			profileElapsedSeconds(profileMembershipStart));
@@ -1132,6 +1151,52 @@ string ReactionClass::fire(double random_A_number, bool track) {
 								mt->getTypeIILocalFunction(i)->evaluateOn( mol, connectedMols );
 						}
 					}
+				}
+			}
+		}
+	}
+
+	// Initialize species-scope Type-I local functions on newly synthesized
+	// molecules whose product complex holds no Type-II molecules of that
+	// function (#175).
+	if (this->transformationSet->getNumOfAddMoleculeTransforms() > 0) {
+		std::unordered_set<LocalFunction*> evaluatedTypeIIFunctions;
+		for (typeII_iter = typeII_products.begin(); typeII_iter != typeII_products.end(); ++typeII_iter) {
+			MoleculeType *mt = *typeII_iter;
+			for (int i = 0; i < mt->getNumOfTypeIIFunctions(); i++)
+				evaluatedTypeIIFunctions.insert(mt->getTypeIILocalFunction(i));
+		}
+
+		for (unsigned int r = this->transformationSet->getNreactants();
+				r < this->transformationSet->getNmappingSets(); ++r) {
+			if (mappingSet[r] == 0 || mappingSet[r]->getNumOfMappings() == 0)
+				continue;
+			Molecule *newMol = mappingSet[r]->get(0)->getMolecule();
+			if (newMol == 0 || !newMol->isAlive() || newMol->isPopulationType())
+				continue;
+			MoleculeType *mt = newMol->getMoleculeType();
+			int nTypeI = mt->getNumOfTypeIFunctions();
+			if (nTypeI == 0)
+				continue;
+
+			if (system->isUsingComplex()) {
+				Complex *c = newMol->getComplex();
+				for (int i = 0; i < nTypeI; ++i) {
+					LocalFunction *lf = mt->getTypeILocalFunction(i);
+					if (lf == 0 || !lf->getEvaluateComplexScope())
+						continue;
+					if (evaluatedTypeIIFunctions.find(lf) != evaluatedTypeIIFunctions.end())
+						continue;
+					lf->evaluateOn(c);
+				}
+			} else {
+				for (int i = 0; i < nTypeI; ++i) {
+					LocalFunction *lf = mt->getTypeILocalFunction(i);
+					if (lf == 0 || !lf->getEvaluateComplexScope())
+						continue;
+					if (evaluatedTypeIIFunctions.find(lf) != evaluatedTypeIIFunctions.end())
+						continue;
+					lf->evaluateOn(newMol, LocalFunction::SPECIES);
 				}
 			}
 		}

@@ -233,6 +233,7 @@ void Complex::refactorToNewComplex(int new_ID_complex)
 void Complex::mergeWithList(Complex * c)
 {
     if(c==this) return;
+    if (system != 0) system->notifyComplexTopologyChanged();
 
     bool profile = system != 0 && system->isProfileReactionActive();
     ProfileTime profileStart = profile ? profileNow() : ProfileTime();
@@ -318,6 +319,7 @@ void Complex::updateComplexMembership(Molecule * m)
 
 	//Get the next available complex
 	// NETGEN -- redirected call to ComplexList object at system->allComplexes
+	if (system != 0) system->notifyComplexTopologyChanged();
 	Complex *newComplex = (system->getAllComplexes()).getNextAvailableComplex();
 	newComplex->setSpeciesObsDirty();
 	//cout<<" forming new complex:  next available: " <<newComplex->getComplexID()<<endl;

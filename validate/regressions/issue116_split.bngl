@@ -1,0 +1,19 @@
+begin model
+begin molecule types
+  R(p)
+  P(l,r,x,t~a~b)
+  Y()
+end molecule types
+begin seed species
+  R(p!20).P(l,r!1,x!20,t~a).P(l!1,r!2,x,t~a).P(l!2,r!3,x,t~a).P(l!3,r!4,x,t~a).P(l!4,r!5,x,t~b).P(l!5,r!6,x,t~a).P(l!6,r!7,x,t~a).P(l!7,r!8,x,t~a).P(l!8,r!9,x,t~a).P(l!9,r,x!21,t~a).R(p!21) 1
+end seed species
+begin observables
+  Molecules Yn Y()
+  Species RC R(p!+)
+end observables
+begin reaction rules
+  brk: P(r!1,t~b).P(l!1) -> P(r,t~b) + P(l) 100
+  act: R(p!+) -> R(p!+) + Y() 0.1
+end reaction rules
+end model
+writeXML()

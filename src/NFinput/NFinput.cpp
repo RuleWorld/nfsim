@@ -3377,6 +3377,12 @@ bool NFinput::initReactionRulePermutation(
 								usedParam = true;
 								rateValueParameterName = rateValue;
 							}
+							if(rate < 0) {
+								cerr<<"Elementary Rate Law definition for "<<rxnName<<" has a negative rate constant: "<<rateValue;
+								if(usedParam) cerr<<" (has value: "<<rate<<")";
+								cerr<<". Quitting"<<endl;
+								return false;
+							}
 							if(verbose) {
 								cout<<"\t\t\t\t...setting elementary rate to be: "<<rateValue;
 								if(usedParam) cout<<" (has value: "<<rate<<")";

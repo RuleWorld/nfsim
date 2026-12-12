@@ -1,0 +1,23 @@
+begin model
+begin parameters
+  k 1
+  kc 1
+end parameters
+begin molecule types
+  A(s~0~1)
+  C()
+end molecule types
+begin seed species
+  A(s~0) 100
+  C() 1000
+end seed species
+begin observables
+  Molecules A1 A(s~1)
+  Molecules Ctot C()
+end observables
+begin reaction rules
+  A(s~0) -> A(s~1) k
+  C() -> 0 kc
+end reaction rules
+end model
+writeXML()

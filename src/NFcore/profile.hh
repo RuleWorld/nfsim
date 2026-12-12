@@ -1,6 +1,7 @@
 #ifndef NFSIM_PROFILE_HH
 #define NFSIM_PROFILE_HH
 
+#include <atomic>
 #include <chrono>
 #include <ctime>
 #include <map>
@@ -131,6 +132,10 @@ struct ProfileReactionStats {
 class NFsimProfile {
 public:
     NFsimProfile();
+    ~NFsimProfile();
+    static bool hasAnyActiveReaction() {
+        return activeReactionCount.load(std::memory_order_relaxed) > 0;
+    }
 
     void enable(const std::string &outputPath);
     bool isEnabled() const { return enabled; }
@@ -252,6 +257,7 @@ private:
     static void setReactionIdentity(ProfileReactionStats &stats,
                                     int rxnId, const std::string &name);
 
+    static std::atomic<int> activeReactionCount;
     bool enabled;
     std::string outputPath;
     std::map<std::string, double> phaseCpuSeconds;

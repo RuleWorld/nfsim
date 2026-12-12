@@ -305,9 +305,15 @@ bool DORRxnClass::tryToAdd(Molecule *m, unsigned int reactantPos) {
 	if (system != 0 && system->isProfilingEnabled())
 		system->recordProfileMatchCandidate();
 
-	// see BasicRxnClass::tryToAdd()
-	if (contextCountsPerComplex[reactantPos] && reactantPos == (unsigned)DORreactantIndex) {
-		reactantTree->noteMappedComplexSize(m->getComplex()->getComplexSize());
+	// see BasicRxnClass::tryToAdd() (#156: note pure-context reactants in
+	// reactantLists as well as the DOR reactantTree)
+	if (contextCountsPerComplex[reactantPos]) {
+		int cSize = m->getComplex()->getComplexSize();
+		if (reactantPos == (unsigned)DORreactantIndex) {
+			reactantTree->noteMappedComplexSize(cSize);
+		} else {
+			reactantLists[reactantPos]->noteMappedComplexSize(cSize);
+		}
 	}
 	if (system != 0 && system->isProfilingEnabled())
 		system->recordProfileMatchCandidate();
@@ -323,8 +329,24 @@ bool DORRxnClass::tryToAdd(Molecule *m, unsigned int reactantPos) {
 		//The matches m held go, and each match found now goes in with its rate
 		//factor evaluated afresh, a match m already held included: a tag on a
 		//molecule other than m may read a value that has changed since
+		uint64_t savedTreeMutationGen = reactantTree->getMutationGen();
 		MappingIdSet deleteMs = m->getRxnListMappingSet(rxnIndex);
 		comparisonResult = reactantTemplates[reactantPos]->compareAll(m,reactantTree,symmetricMappingSet);
+		// If the single match is unchanged, drop the unconfirmed tail push and
+		// refresh the rate factor in place so reactantTree slot order stays
+		// identical between full update and -connect (#116 part 4).
+		if (symmetricMappingSet.size() == 1 && deleteMs.size() == 1) {
+			unsigned int oldId = *deleteMs.begin();
+			MappingSet *oldMs = reactantTree->getMappingSet(oldId);
+			MappingSet *newMs = symmetricMappingSet[0];
+			if (oldMs != 0 && MappingSet::checkForEquality(oldMs, newMs)) {
+				reactantTree->removeMappingSet(newMs->getId());
+				reactantTree->restoreMutationGen(savedTreeMutationGen);
+				double localFunctionValue = this->evaluateLocalFunctions(oldMs);
+				reactantTree->updateValue(oldId, localFunctionValue);
+				return true;
+			}
+		}
 		for(vector<MappingSet *>::iterator it=symmetricMappingSet.begin();it!=symmetricMappingSet.end();++it){
 			double localFunctionValue = this->evaluateLocalFunctions(*it);
 			reactantTree->confirmPush((*it)->getId(),localFunctionValue);
@@ -393,7 +415,7 @@ int DORRxnClass::getCorrectedReactantCount(unsigned int reactantIndex) const
 {
 	if(reactantIndex==(unsigned)this->DORreactantIndex) {
 		return contextCountsPerComplex[reactantIndex]
-		         ? countDistinctComplexes(reactantTree)
+		         ? countDistinctComplexes(reactantTree, system)
 		         : reactantTree->size();
 	}
 
@@ -403,7 +425,7 @@ int DORRxnClass::getCorrectedReactantCount(unsigned int reactantIndex) const
 	// per complex.  (This count never collapsed it: a list notes that its matches
 	// may share a complex only for a context reactant.)
 	if (contextCountsPerComplex[reactantIndex] && !isPopulationType[reactantIndex]) {
-		return countDistinctComplexes(reactantLists[reactantIndex]);
+		return countDistinctComplexes(reactantLists[reactantIndex], system);
 	}
 
 	return isPopulationType[reactantIndex] ?
@@ -1928,6 +1950,18 @@ bool DOR2RxnClass::tryToAdd(Molecule *m, unsigned int reactantPos) {
 	if (system != 0 && system->isProfilingEnabled())
 		system->recordProfileMatchCandidate();
 
+	// see BasicRxnClass::tryToAdd() (#156)
+	if (contextCountsPerComplex[reactantPos]) {
+		int cSize = m->getComplex()->getComplexSize();
+		if (reactantPos == (unsigned)this->DORreactantIndex1) {
+			reactantTree1->noteMappedComplexSize(cSize);
+		} else if (reactantPos == (unsigned)this->DORreactantIndex2) {
+			reactantTree2->noteMappedComplexSize(cSize);
+		} else {
+			reactantLists[reactantPos]->noteMappedComplexSize(cSize);
+		}
+	}
+
 	// adding molecule to DOR2RxnClass
 	if (reactantPos==(unsigned)this->DORreactantIndex1) {
 
@@ -2077,11 +2111,11 @@ int DOR2RxnClass::getCorrectedReactantCount(unsigned int reactantIndex) const
 {
 	if (reactantIndex==(unsigned)DORreactantIndex1) {
 		return contextCountsPerComplex[reactantIndex]
-		         ? countDistinctComplexes(reactantTree1) : reactantTree1->size();
+		         ? countDistinctComplexes(reactantTree1, system) : reactantTree1->size();
 	}
 	else if (reactantIndex==(unsigned)DORreactantIndex2) {
 		return contextCountsPerComplex[reactantIndex]
-		         ? countDistinctComplexes(reactantTree2) : reactantTree2->size();
+		         ? countDistinctComplexes(reactantTree2, system) : reactantTree2->size();
 	}
 
 	// contextCountsPerComplex counts a reactant the rule never transforms once
@@ -2090,7 +2124,7 @@ int DOR2RxnClass::getCorrectedReactantCount(unsigned int reactantIndex) const
 	// per complex.  (This count never collapsed it: a list notes that its matches
 	// may share a complex only for a context reactant.)
 	if (contextCountsPerComplex[reactantIndex] && !isPopulationType[reactantIndex]) {
-		return countDistinctComplexes(reactantLists[reactantIndex]);
+		return countDistinctComplexes(reactantLists[reactantIndex], system);
 	}
 
 	return isPopulationType[reactantIndex] ?

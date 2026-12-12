@@ -121,7 +121,24 @@ namespace NFcore
 			void noteMappedComplexSize(int complexSize) {
 				if (complexSize > 1) anyMultiMoleculeComplex = true;
 			}
+			void markMayShareComplexes() { anyMultiMoleculeComplex = true; }
 			bool mayShareComplexes() const { return anyMultiMoleculeComplex; }
+			uint64_t getMutationGen() const { return mutationGen; }
+			void restoreMutationGen(uint64_t gen) { mutationGen = gen; }
+			bool getCachedDistinctComplexCount(uint64_t topoGen, int &out) const {
+				if (cachedDistinctComplexCount >= 0 &&
+					cachedDistinctComplexMutationGen == mutationGen &&
+					cachedDistinctComplexTopologyGen == topoGen) {
+					out = cachedDistinctComplexCount;
+					return true;
+				}
+				return false;
+			}
+			void setCachedDistinctComplexCount(uint64_t topoGen, int count) const {
+				cachedDistinctComplexCount = count;
+				cachedDistinctComplexMutationGen = mutationGen;
+				cachedDistinctComplexTopologyGen = topoGen;
+			}
 
 
 
@@ -231,6 +248,11 @@ namespace NFcore
 
 			void materializeSingleMappingTree();
 			void refreshSingleMappingFastPath();
+
+			uint64_t mutationGen;
+			mutable int cachedDistinctComplexCount;
+			mutable uint64_t cachedDistinctComplexMutationGen;
+			mutable uint64_t cachedDistinctComplexTopologyGen;
 	};
 }
 

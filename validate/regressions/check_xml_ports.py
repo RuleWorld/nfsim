@@ -1,4 +1,4 @@
-"""Focused XML regressions for RuleWorld/nfsim#102, #104, #106, #107, #115, #160, #162, #163, #164, #165, #167, #168, #170 and #173."""
+"""Focused XML regressions for RuleWorld/nfsim#102, #104, #105, #106, #107, #115, #116, #156, #159, #160, #162, #163, #164, #165, #167, #168, #170, #173, #175, #176, #177 and #178."""
 import pathlib
 import math
 import re
@@ -720,6 +720,108 @@ with tempfile.TemporaryDirectory() as temporary:
                         assert math.isclose(reactions[rule]['a'], value, rel_tol=1e-9), \
                             (name, extra, seed, rule, reactions[rule], obs)
 
+    def run_cli(args):
+        proc = subprocess.run([BINARY, *args], cwd=temporary, capture_output=True, text=True, timeout=60)
+        return proc.returncode, proc.stdout + proc.stderr
+
+    def parse_gdat(path):
+        lines = [line.strip() for line in path.read_text().splitlines() if line.strip()]
+        header = lines[0].lstrip('#').split()
+        return [dict(zip(header, (float(x) for x in line.split()))) for line in lines[1:]]
+
+    # #178: -no-bscb must not abort with std::out_of_range when replenishing a fixed species.
+    out_178 = folder / 'issue178.gdat'
+    rc, text = run_cli(['-xml', str(FIXTURES / 'issue178.xml'), '-sim', '10', '-oSteps', '10',
+                        '-seed', '1', '-no-bscb', '-o', str(out_178)])
+    assert rc == 0, (rc, text[-2000:])
+    rows_178 = parse_gdat(out_178)
+    assert rows_178[-1]['Xfree'] == 50.0 and rows_178[-1]['Afree'] < 100.0, rows_178[-1]
+
+    # #176: RNF set/update must refresh molecule-scope local functions on every molecule in a complex.
+    d00_sum = d01_sum = d11_sum = 0.0
+    for seed in range(1, 11):
+        out_176 = folder / f'issue176_{seed}.gdat'
+        rnf_176 = folder / f'issue176_{seed}.rnf'
+        rnf_176.write_text(f'-xml {FIXTURES / "issue176.xml"}\n-o {out_176}\n-seed {seed}\n'
+                           'begin\nsim 1 1\nset k 0.2\nupdate\nsim 1 1\nend\n')
+        rc, text = run_cli(['-rnf', str(rnf_176)])
+        assert rc == 0, (seed, rc, text[-2000:])
+        last = parse_gdat(out_176)[-1]
+        d00_sum += last['D00']
+        d01_sum += last['D01']
+        d11_sum += last['D11']
+    assert abs(d00_sum / 10.0 - 1000.0 * math.exp(-0.3)) < 25.0, d00_sum / 10.0
+    assert abs(d01_sum / 10.0 - 2000.0 * math.exp(-0.75)) < 35.0, d01_sum / 10.0
+    assert abs(d11_sum / 10.0 - 1000.0 * math.exp(-1.2)) < 25.0, d11_sum / 10.0
+
+    # #175: Newly synthesized species with no Type-II molecules of a species-scope local function
+    # must still receive its initial species-scope rate (not 0).
+    for extra in ((), ('-no-bscb',)):
+        first, last, obs = reaction_lists('issue175', 1, extra)
+        expected_r3 = obs['Ps0'] + obs['Ps0Ub']
+        r3_key = next(k for k in last if k.endswith('R3'))
+        assert math.isclose(last[r3_key]['a'], expected_r3, rel_tol=1e-9), (extra, last[r3_key], obs)
+
+    # #167: Fixed-species replenishment inside the firing hold and addConcentration deferred hold.
+    out_167f = folder / 'issue167_fixed.gdat'
+    rc, text = run_cli(['-xml', str(FIXTURES / 'issue167_fixed.xml'), '-sim', '2', '-oSteps', '4',
+                        '-seed', '1', '-o', str(out_167f)])
+    assert rc == 0, (rc, text[-2000:])
+    assert parse_gdat(out_167f)[-1]['Am'] == 1.0
+
+    out_167a = folder / 'issue167_addconc.gdat'
+    rnf_167a = folder / 'issue167_addconc.rnf'
+    rnf_167a.write_text(f'-xml {FIXTURES / "issue167_addconc.xml"}\n-o {out_167a}\n-seed 1\n'
+                        'begin\nsim 1 1\naddConcentration A(b) 5\nsim 1 1\nend\n')
+    rc, text = run_cli(['-rnf', str(rnf_167a)])
+    assert rc == 0, (rc, text[-2000:])
+    last_167a = parse_gdat(out_167a)[-1]
+    assert last_167a['Afree'] == 5.0 and last_167a['Atot'] == 5.0, last_167a
+
+    # #159: Species file (-ss) includes @<compartment> for compartmental models.
+    ss_159 = folder / 'issue159.species'
+    out_159 = folder / 'issue159.gdat'
+    rc, text = run_cli(['-xml', str(FIXTURES / 'issue159.xml'), '-sim', '5', '-oSteps', '5',
+                        '-seed', '1', '-o', str(out_159), '-ss', str(ss_159)])
+    assert rc == 0, (rc, text[-2000:])
+    sp_lines = [l.strip() for l in ss_159.read_text().splitlines() if l.strip() and not l.startswith('#')]
+    assert len(sp_lines) >= 2 and all(('@EC' in l.split()[0] or '@PM' in l.split()[0]) for l in sp_lines), sp_lines
+
+    # #156: Pure-context homodimer/ring catalyst in DOR rules counted once per complex.
+    first_156, _, _ = reaction_lists('issue156', 1, ())
+    for rule in ('R_basic', 'R_dor_sub', 'R_dor_asym', 'R_dor_cat', 'R_dor_ring'):
+        assert math.isclose(first_156[rule]['a'], 1.0, rel_tol=1e-9), (rule, first_156[rule])
+
+    # #105: Parameters load before compartments so sizeParameter resolves and updates zero-order rules.
+    out_105 = folder / 'issue105.gdat'
+    rnf_105 = folder / 'issue105.rnf'
+    rnf_105.write_text(f'-xml {FIXTURES / "issue105.xml"}\n-o {out_105}\n-seed 1\n'
+                       'begin\nset Vc 4\nupdate\nsim 4 4\nend\n')
+    rc, text = run_cli(['-rnf', str(rnf_105)])
+    assert rc == 0, (rc, text[-2000:])
+    assert parse_gdat(out_105)[-1]['Atot'] > 4500.0, parse_gdat(out_105)[-1]
+
+    # #116 Part 1: Distant complex split refreshes per-complex rule propensity.
+    first_116, last_116, obs_116 = reaction_lists('issue116_split', 1, ())
+    assert math.isclose(first_116['act']['a'], 0.1, rel_tol=1e-9), first_116['act']
+    assert obs_116['RC'] == 2.0 and math.isclose(last_116['act']['a'], 0.2, rel_tol=1e-9), (last_116['act'], obs_116)
+
+    # #116 Part 4 & #177: an2.xml byte-identical with -connect and with -profile.
+    an2_xml = FIXTURES.parent.parent / 'test' / 'AN_chemotaxis' / 'an2.xml'
+    an2_full = folder / 'an2_full.gdat'
+    an2_conn = folder / 'an2_conn.gdat'
+    an2_prof_gdat = folder / 'an2_prof.gdat'
+    an2_prof_tsv = folder / 'an2_prof.tsv'
+    for args in (
+            ['-xml', str(an2_xml), '-sim', '10', '-oSteps', '10', '-seed', '1', '-o', str(an2_full)],
+            ['-xml', str(an2_xml), '-sim', '10', '-oSteps', '10', '-seed', '1', '-connect', '-o', str(an2_conn)],
+            ['-xml', str(an2_xml), '-sim', '10', '-oSteps', '10', '-seed', '1', '-o', str(an2_prof_gdat), '-profile', str(an2_prof_tsv)]):
+        rc, text = run_cli(args)
+        assert rc == 0, (args, rc, text[-2000:])
+    assert an2_full.read_text() == an2_conn.read_text(), '#116 part 4: an2 -connect differed'
+    assert an2_full.read_text() == an2_prof_gdat.read_text(), '#177: an2 -profile differed'
+    assert 'template_compare_calls' in an2_prof_tsv.read_text()
+
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
       'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '
@@ -727,6 +829,10 @@ print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling,
       'population and compartment changes counted, the binary output header, the matches of patterns '
       'through a repeated site, with and without tags, and with molecules a rule leaves as they are, rate '
       'laws not computed while setup or a reset counts molecules, a function rate law on a bimolecular rule '
-      'in a compartment, a nonzero exit status when an error stops the run, and a local function of '
+      'in a compartment, a nonzero exit status when an error stops the run, a local function of '
       'species scope read at the head molecule of each match and kept current when the rate law also reads one '
-      'of molecule scope.')
+      'of molecule scope, -no-bscb fixed-species replenish (#178), compare() profiler fast-path (#177), '
+      'molecule-scope RNF set/update refresh (#176), newly synthesized species-scope local functions (#175), '
+      'deferred fixed-species replenish and addConcentration (#167), compartmental -ss output (#159), '
+      'cached distinct-complex DOR context counting (#156), compartment sizeParameter load order (#105), '
+      'and distant-split per-complex refresh + an2 -connect parity (#116).')

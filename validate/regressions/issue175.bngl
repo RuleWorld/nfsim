@@ -1,0 +1,27 @@
+begin model
+begin parameters
+ kc 1
+end parameters
+begin molecule types
+ P(ub,s~0~1)
+ Ub(p)
+end molecule types
+begin seed species
+ Ub(p) 100
+end seed species
+begin observables
+ Molecules Ps0 P(s~0)
+ Molecules Ps0Ub P(ub!+,s~0)
+ Molecules Ps1 P(s~1)
+ Molecules nUb Ub()
+end observables
+begin functions
+ f(x) kc*(1+nUb(x))
+end functions
+begin reaction rules
+ 0 -> P(ub,s~0) 50
+ P(ub) + Ub(p) <-> P(ub!1).Ub(p!1) 0.002,0.5
+ %x::P(s~0) -> %x::P(s~1) f(x)
+end reaction rules
+end model
+writeXML()

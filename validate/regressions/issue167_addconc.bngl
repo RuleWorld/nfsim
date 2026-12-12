@@ -1,0 +1,26 @@
+begin model
+begin parameters
+  k0  0.05
+  kb  0.1
+end parameters
+begin molecule types
+  A(b)
+  B()
+end molecule types
+begin seed species
+  A(b) 0
+  B()  1000
+end seed species
+begin observables
+  Molecules Afree A(b)
+  Molecules Atot  A()
+  Molecules Bt    B()
+end observables
+begin functions
+  g() k0 + kb*(Atot - Afree)
+end functions
+begin reaction rules
+  B() -> 0 g()
+end reaction rules
+end model
+writeXML()

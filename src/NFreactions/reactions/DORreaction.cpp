@@ -340,6 +340,11 @@ bool DORRxnClass::tryToAdd(Molecule *m, unsigned int reactantPos) {
 			MappingSet *oldMs = reactantTree->getMappingSet(oldId);
 			MappingSet *newMs = symmetricMappingSet[0];
 			if (oldMs != 0 && MappingSet::checkForEquality(oldMs, newMs)) {
+				// Refresh TAG/CONTEXT molecule pointers from the new match before
+				// discarding it (MappingSet::checkForEquality excludes those).
+				for (unsigned int i = 0; i < oldMs->getNumOfMappings(); ++i) {
+					oldMs->set(i, newMs->get(i)->getMolecule());
+				}
 				reactantTree->removeMappingSet(newMs->getId());
 				reactantTree->restoreMutationGen(savedTreeMutationGen);
 				double localFunctionValue = this->evaluateLocalFunctions(oldMs);

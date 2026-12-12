@@ -1628,7 +1628,11 @@ bool TemplateMolecule::compare(Molecule *m, ReactantContainer *rc, MappingSet *m
 {
 	// Fast path when no reaction is being profiled (#177): avoid per-call
 	// System lookup and profiler RAII scopes in the hot recursive matcher.
+#if defined(__GNUC__) || defined(__clang__)
 	if (__builtin_expect(NFsimProfile::hasAnyActiveReaction(), 0)) {
+#else
+	if (NFsimProfile::hasAnyActiveReaction()) {
+#endif
 		return compareProfiled(m, rc, ms, holdMolClearToEnd, symmetricMappingSet);
 	}
 	return compareImpl(m, rc, ms, holdMolClearToEnd, symmetricMappingSet);

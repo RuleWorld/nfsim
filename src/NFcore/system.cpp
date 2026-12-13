@@ -1824,57 +1824,57 @@ bool System::replenishFixedSpeciesInFiring() {
 		MoleculeType *mt = allMoleculeTypes[i];
 		if (!mt->isFixed()) continue;
 
-		int current = 0;
-		// Count only free molecules in the assigned compartment
-		for (int j = 0; j < mt->getMoleculeCount(); j++) {
-			Molecule *m = mt->getMolecule(j);
-			if (m->isAlive() && m->getDegree() == 0 &&
-				(mt->getFixedCompartment() == nullptr || m->getCompartment() == mt->getFixedCompartment())) {
+		// Hold each fixed species by its exact component states (and compartment),
+		// not by its molecule type.
+		for (const MoleculeType::FixedSpecies &f : mt->getFixedSpecies()) {
+			int current = 0;
+			for (int j = 0; j < mt->getMoleculeCount(); j++) {
+				if (mt->isOfFixedSpecies(mt->getMolecule(j), f)) {
+					current++;
+				}
+			}
+
+			// Replenish: create molecules of the fixed species.
+			// genDefaultMolecule() may recycle a previously removed molecule with
+			// leftover states, so explicitly set every component state.
+			while (current < f.count) {
+				Molecule *fresh = mt->genDefaultMolecule(f.compartment);
+				for (int c = 0; c < mt->getNumOfComponents(); c++) {
+					fresh->setComponentState(c, f.states[c]);
+				}
+
+				mt->addMoleculeToRunningSystem(fresh);
+				// a free molecule is a complex of its own (#178: guard with useComplex)
+				if (useComplex) addComplexToSpeciesObservables(fresh->getComplex());
+				// Initialize species-scope Type-I local functions on the new molecule (#175).
+				for (int lfIdx = 0; lfIdx < mt->getNumOfTypeIFunctions(); lfIdx++) {
+					LocalFunction *lf = mt->getTypeILocalFunction(lfIdx);
+					if (lf != 0 && lf->getEvaluateComplexScope()) {
+						if (useComplex) lf->evaluateOn(fresh->getComplex());
+						else lf->evaluateOn(fresh, LocalFunction::SPECIES);
+					}
+				}
+				updated = true;
 				current++;
 			}
-		}
 
-		int target = mt->getFixedCount();
-
-		// Replenish: create new default-state molecules
-		while (current < target) {
-			Molecule *fresh = (mt->getFixedCompartment() != nullptr)
-				? mt->genDefaultMolecule(mt->getFixedCompartment())
-				: mt->genDefaultMolecule();
-
-			mt->addMoleculeToRunningSystem(fresh);
-			// a free molecule is a complex of its own (#178: guard with useComplex)
-			if (useComplex) addComplexToSpeciesObservables(fresh->getComplex());
-			// Initialize species-scope Type-I local functions on the new molecule (#175).
-			for (int f = 0; f < mt->getNumOfTypeIFunctions(); f++) {
-				LocalFunction *lf = mt->getTypeILocalFunction(f);
-				if (lf != 0 && lf->getEvaluateComplexScope()) {
-					if (useComplex) lf->evaluateOn(fresh->getComplex());
-					else lf->evaluateOn(fresh, LocalFunction::SPECIES);
+			// Suppress: remove excess molecules of this fixed species if a reaction created more
+			while (current > f.count) {
+				bool removed = false;
+				for (int j = mt->getMoleculeCount() - 1; j >= 0; j--) {
+					Molecule *excess = mt->getMolecule(j);
+					if (mt->isOfFixedSpecies(excess, f)) {
+						if (useComplex) removeComplexFromSpeciesObservables(excess->getComplex());
+						mt->removeMoleculeFromRunningSystem(excess);
+						removed = true;
+						updated = true;
+						current--;
+						break;
+					}
 				}
+				// If we couldn't find a matching free molecule to remove, break the loop
+				if (!removed) break;
 			}
-			updated = true;
-			current++;
-		}
-
-		// Suppress: remove excess molecules if a reaction created more
-		while (current > target) {
-			bool removed = false;
-			// Find a free molecule to remove
-			for (int j = mt->getMoleculeCount() - 1; j >= 0; j--) {
-				Molecule *excess = mt->getMolecule(j);
-				if (excess->isAlive() && excess->getDegree() == 0 &&
-					(mt->getFixedCompartment() == nullptr || excess->getCompartment() == mt->getFixedCompartment())) {
-					if (useComplex) removeComplexFromSpeciesObservables(excess->getComplex());
-					mt->removeMoleculeFromRunningSystem(excess);
-					removed = true;
-					updated = true;
-					current--;
-					break;
-				}
-			}
-			// If we couldn't find a free one to remove, break the loop
-			if (!removed) break;
 		}
 	}
 

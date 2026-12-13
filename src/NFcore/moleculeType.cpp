@@ -1,4 +1,5 @@
 #include <iostream>
+#include <algorithm>
 #include "NFcore.hh"
 
 #if defined(_MSC_VER)
@@ -60,7 +61,7 @@ MoleculeType::MoleculeType(
 	string name,
 	vector <string> &compName,
 	System *s)
- : population_type( false ), isFixed_(false), fixedCount_(0), fixedCompartment_(nullptr)
+ : population_type( false )
 {
 	vector <string> defaultCompState;
 	vector < vector <string> > possibleCompStates;
@@ -81,7 +82,7 @@ MoleculeType::MoleculeType(
 	vector <string> &compName,
 	vector <string> &defaultCompState,
 	System *s)
- : population_type( false ), isFixed_(false), fixedCount_(0), fixedCompartment_(nullptr)
+ : population_type( false )
 {
 	vector < vector <string> > possibleCompStates;
 	vector <bool> isIntegerComponent;
@@ -106,7 +107,7 @@ MoleculeType::MoleculeType(
 		vector <string> &defaultCompState,
 		vector < vector<string> > &possibleCompStates,
 		System *system)
- : population_type( false ), isFixed_(false), fixedCount_(0), fixedCompartment_(nullptr)
+ : population_type( false )
 {
 	vector <bool> isIntegerComponent;
 	unsigned int compNameSize = compName.size();
@@ -123,7 +124,7 @@ MoleculeType::MoleculeType(
 		vector < vector<string> > &possibleCompStates,
 		vector <bool> isIntegerComponent,
 		System *system)
- : population_type( false ), isFixed_(false), fixedCount_(0), fixedCompartment_(nullptr)
+ : population_type( false )
 {
 	init(name, compName, defaultCompState, possibleCompStates, isIntegerComponent, system);
 }
@@ -137,7 +138,7 @@ MoleculeType::MoleculeType(
 		vector <bool> isIntegerComponent,
 		bool pop_type,
 		System *system)
- : population_type( pop_type ), isFixed_(false), fixedCount_(0), fixedCompartment_(nullptr)
+ : population_type( pop_type )
 {
 	init(name, compName, defaultCompState, possibleCompStates, isIntegerComponent, system);
 }
@@ -403,6 +404,64 @@ string MoleculeType::getComponentStateName(int cIndex, int cValue) {
 }
 
 
+
+
+void MoleculeType::addFixedSpecies(const vector <int> &states, int count, Compartment *comp)
+{
+	FixedSpecies f;
+	f.states = states;
+	f.count = count;
+	f.compartment = comp;
+	// Canonicalize states within each equivalency class as a sorted multiset
+	// (skipping any out-of-range component indices).
+	vector <int> classStates;
+	for (int e = 0; e < n_eqComp; e++) {
+		classStates.clear();
+		for (int k = 0; k < eqCompSizes[e]; k++) {
+			int c = eqCompIndex[e][k];
+			if (c >= 0 && c < numOfComponents) classStates.push_back(f.states.at(c));
+		}
+		sort(classStates.begin(), classStates.end());
+		unsigned int next = 0;
+		for (int k = 0; k < eqCompSizes[e]; k++) {
+			int c = eqCompIndex[e][k];
+			if (c >= 0 && c < numOfComponents) f.states.at(c) = classStates[next++];
+		}
+	}
+	// If the exact same fixed species (states + compartment) was already
+	// registered, accumulate its count instead of keeping conflicting targets.
+	for (FixedSpecies &existing : fixedSpecies_) {
+		if (existing.compartment == f.compartment && existing.states == f.states) {
+			existing.count += f.count;
+			return;
+		}
+	}
+	fixedSpecies_.push_back(f);
+}
+
+bool MoleculeType::isOfFixedSpecies(Molecule *mol, const FixedSpecies &f) const
+{
+	if (!mol->isAlive() || mol->getDegree() != 0) return false;
+	if (f.compartment != nullptr && mol->getCompartment() != f.compartment) return false;
+	for (int c = 0; c < numOfComponents; c++) {
+		if (isEquivalentComponent(c)) continue;
+		if (mol->getComponentState(c) != f.states[c]) return false;
+	}
+	for (int e = 0; e < n_eqComp; e++) {
+		fixedClassStates_.clear();
+		for (int k = 0; k < eqCompSizes[e]; k++) {
+			int c = eqCompIndex[e][k];
+			if (c >= 0 && c < numOfComponents) fixedClassStates_.push_back(mol->getComponentState(c));
+		}
+		sort(fixedClassStates_.begin(), fixedClassStates_.end());
+		unsigned int next = 0;
+		for (int k = 0; k < eqCompSizes[e]; k++) {
+			int c = eqCompIndex[e][k];
+			if (c >= 0 && c < numOfComponents && fixedClassStates_[next++] != f.states[c]) return false;
+		}
+	}
+	return true;
+}
 
 
 Molecule *MoleculeType::genDefaultMolecule(Compartment *c)

@@ -2854,6 +2854,11 @@ void System::updateCompartmentSizesFromParameters() {
 void System::updateSystemWithNewParameters() {
 	invalidateStepToCache();
 
+	// Refresh energy-pattern values from updated parameters before reactions rebuild rates.
+	if (energyFunction != nullptr) {
+		energyFunction->updateEnergiesFromSystem(this);
+	}
+
 	//Update all global functions
 	unsigned int n_gfuncs = this->globalFunctions.size();
 	for(unsigned int i=0; i<n_gfuncs; i++) {

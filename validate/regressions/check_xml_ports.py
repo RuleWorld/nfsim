@@ -1079,6 +1079,147 @@ with tempfile.TemporaryDirectory() as temporary:
     assert proc.returncode != 0, proc.stdout + proc.stderr
     assert 'population molecule type' in proc.stderr, proc.stderr
 
+# Issue #183: Arrhenius rule context, energy-pattern context (free site, state,
+# specific partner), repeated sites (center and context), ring opening,
+# cooperativity equilibrium with mixed compact/materialized rules, and live RNF
+# parameter updates (Ea0, phi, and energy pattern parameters).
+with tempfile.TemporaryDirectory() as temporary:
+    folder = pathlib.Path(temporary)
+
+    # 1 & 2: Rule reactant context + energy-pattern free site, state, and partner
+    # context (tested on both reactant 0 / compact and reactant 1 / materialized).
+    ctx_xml = folder / 'issue183_contexts.xml'
+    ET.ElementTree(load('issue183_contexts')).write(ctx_xml)
+    ctx_cols = [[] for _ in range(10)]
+    for seed in range(1, 26):
+        out = folder / f'issue183_ctx_{seed}.gdat'
+        proc = subprocess.run(
+            [BINARY, '-xml', str(ctx_xml), '-cb', '-sim', '2', '-oSteps', '2',
+             '-seed', str(seed), '-o', str(out)],
+            cwd=temporary, capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        rows = [line.split() for line in out.read_text().splitlines()
+                if line and not line.startswith('#')]
+        for i in range(10):
+            ctx_cols[i].append(float(rows[-1][i + 1]))
+    ctx_means = [sum(col) / len(col) for col in ctx_cols]
+    exp_bond = 1000.0 * math.exp(-2.0 * math.exp(-(0.2 + 0.35 * 2.0)))   # 443.5
+    exp_ctx = 1000.0 * math.exp(-2.0 * math.exp(-(0.2 + 0.35 * 3.0)))    # 563.8
+    assert abs(ctx_means[0] - exp_bond) < 15.0, ctx_means  # AB1_s1 matches rule
+    assert ctx_means[1] == 1000.0, ctx_means               # AB1_s0 untouched
+    assert abs(ctx_means[2] - exp_bond) < 15.0, ctx_means  # A2B2C2 (c bound)
+    assert abs(ctx_means[3] - exp_ctx) < 15.0, ctx_means   # A2B2 (c free)
+    assert abs(ctx_means[4] - exp_ctx) < 15.0, ctx_means   # A3B3_s1
+    assert abs(ctx_means[5] - exp_bond) < 15.0, ctx_means  # A3B3_s0
+    assert abs(ctx_means[6] - exp_bond) < 15.0, ctx_means  # A4B4D4 (wrong partner, compact)
+    assert abs(ctx_means[7] - exp_ctx) < 15.0, ctx_means   # A4B4C4 (matching partner, compact)
+    assert abs(ctx_means[8] - exp_bond) < 15.0, ctx_means  # A5B5D5 (wrong partner, materialized)
+    assert abs(ctx_means[9] - exp_ctx) < 15.0, ctx_means   # A5B5C5 (matching partner, materialized)
+
+    # 3, 4 & 5: Repeated center site L(r,r), ring opening A(x!1).B(y!1)->A(x).B(y),
+    # and repeated context site P(x,c,c) with 0, 1, and 2 embeddings.
+    rr_xml = folder / 'issue183_repeated_and_ring.xml'
+    ET.ElementTree(load('issue183_repeated_and_ring')).write(rr_xml)
+    rr_cols = [[] for _ in range(6)]
+    for seed in range(1, 26):
+        out = folder / f'issue183_rr_{seed}.gdat'
+        proc = subprocess.run(
+            [BINARY, '-xml', str(rr_xml), '-cb', '-sim', '2', '-oSteps', '2',
+             '-seed', str(seed), '-o', str(out)],
+            cwd=temporary, capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert 'has no overlapping energy patterns' not in proc.stderr, proc.stderr
+        rows = [line.split() for line in out.read_text().splitlines()
+                if line and not line.startswith('#')]
+        for i in range(6):
+            rr_cols[i].append(float(rows[-1][i + 1]))
+    rr_means = [sum(col) / len(col) for col in rr_cols]
+    exp_lrr = 1000.0 * math.exp(-4.0 * math.exp(-(0.2 + 0.35 * 2.0)))    # 196.7
+    exp_ctx2 = 1000.0 * math.exp(-2.0 * math.exp(-(0.2 + 0.35 * 4.0)))   # 667.8
+    assert abs(rr_means[0] - exp_lrr) < 15.0, rr_means     # L(r,r) doubly bound
+    assert abs(rr_means[1] - exp_bond) < 15.0, rr_means    # Ring opens
+    assert rr_means[2] == 1000.0, rr_means                 # Chain stays intact
+    assert abs(rr_means[3] - exp_bond) < 15.0, rr_means    # P(x,c,c) 0 C bound
+    assert abs(rr_means[4] - exp_ctx) < 15.0, rr_means     # P(x,c,c) 1 C bound
+    assert abs(rr_means[5] - exp_ctx2) < 15.0, rr_means    # P(x,c,c) 2 C bound
+
+    # 6: Cooperativity equilibrium (exact means: AB=BC=74.68, ABC=63.63).
+    coop_xml = folder / 'issue183_coop.xml'
+    ET.ElementTree(load('issue183_coop')).write(coop_xml)
+    ab_means, bc_means, abc_means = [], [], []
+    for seed in range(1, 61):
+        out = folder / f'issue183_coop_{seed}.gdat'
+        proc = subprocess.run(
+            [BINARY, '-xml', str(coop_xml), '-sim', '60', '-oSteps', '60',
+             '-seed', str(seed), '-o', str(out)],
+            cwd=temporary, capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        ab_s, bc_s, abc_s = [], [], []
+        for line in out.read_text().splitlines():
+            if not line or line.startswith('#'):
+                continue
+            parts = [float(x) for x in line.split()]
+            if parts[0] >= 20.0:
+                ab_s.append(parts[1])
+                bc_s.append(parts[2])
+                abc_s.append(parts[3])
+        ab_means.append(sum(ab_s) / len(ab_s))
+        bc_means.append(sum(bc_s) / len(bc_s))
+        abc_means.append(sum(abc_s) / len(abc_s))
+    ab_mean = sum(ab_means) / len(ab_means)
+    bc_mean = sum(bc_means) / len(bc_means)
+    abc_mean = sum(abc_means) / len(abc_means)
+    assert abs(ab_mean - 74.68) < 0.5, (ab_mean, bc_mean, abc_mean)
+    assert abs(bc_mean - 74.68) < 0.5, (ab_mean, bc_mean, abc_mean)
+    assert abs(ab_mean - bc_mean) < 0.5, (ab_mean, bc_mean, abc_mean)
+    assert abs(abc_mean - 63.63) < 0.5, (ab_mean, bc_mean, abc_mean)
+
+    # 7: Setting Ea0, phi, or an energy pattern parameter in an RNF script
+    # updates Arrhenius rates (both materialized BasicRxnClass and compact EnergyRxnClass).
+    rnf_xml = folder / 'issue183_rnf.xml'
+    ET.ElementTree(load('issue183_rnf')).write(rnf_xml)
+    def run_rnf_mean_cd(label, cmds, seeds=25):
+        vals = []
+        for seed in range(1, seeds + 1):
+            rnf_path = folder / f'issue183_rnf_{label}_{seed}.rnf'
+            out_path = folder / f'issue183_rnf_{label}_{seed}.gdat'
+            rnf_path.write_text(
+                f'-xml {rnf_xml.name}\n-o {out_path.name}\n-seed {seed}\n'
+                f'begin\n{cmds}\nend\n'
+            )
+            proc = subprocess.run([BINARY, '-rnf', str(rnf_path)], cwd=temporary,
+                                  capture_output=True, text=True, timeout=30)
+            assert proc.returncode == 0, proc.stdout + proc.stderr
+            rows = [line.split() for line in out_path.read_text().splitlines()
+                    if line and not line.startswith('#')]
+            vals.append(float(rows[-1][2]))
+        return sum(vals) / len(vals)
+
+    cd_base = run_rnf_mean_cd('base', 'sim 0.01 1\nsim 2 2')
+    cd_ea0 = run_rnf_mean_cd('ea0', 'sim 0.01 1\nset Ea0 2.5\nupdate\nsim 2 2')
+    cd_phi = run_rnf_mean_cd('phi', 'sim 0.01 1\nset phi 0.9\nupdate\nsim 2 2')
+    cd_gf = run_rnf_mean_cd('gf', 'sim 0.01 1\nset Gf_CD -6\nupdate\nsim 2 2')
+    cd_pre = run_rnf_mean_cd('pre', 'set Ea0 2.5\nupdate\nsim 2 2')
+    assert abs(cd_base - 51.2) < 5.0, cd_base
+    assert abs(cd_ea0 - 91.1) < 5.0, cd_ea0
+    assert abs(cd_phi - 81.6) < 5.0, cd_phi
+    assert abs(cd_gf - 81.6) < 5.0, cd_gf
+    assert abs(cd_pre - 91.4) < 5.0, cd_pre
+
+    # Also verify RNF update on compact EnergyRxnClass (lowering Gf_BC shifts B.C equilibrium up).
+    coop_rnf = folder / 'issue183_coop_rnf.rnf'
+    coop_rnf_out = folder / 'issue183_coop_rnf.gdat'
+    coop_rnf.write_text(
+        f'-xml {coop_xml.name}\n-o {coop_rnf_out.name}\n-seed 1\n'
+        'begin\nset Gf_BC -2\nupdate\nsim 20 2\nend\n'
+    )
+    proc = subprocess.run([BINARY, '-rnf', str(coop_rnf)], cwd=temporary,
+                          capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    rows = [line.split() for line in coop_rnf_out.read_text().splitlines()
+            if line and not line.startswith('#')]
+    assert float(rows[-1][2]) >= 95.0, rows
+
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
       'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '
@@ -1093,4 +1234,6 @@ print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling,
       'deferred fixed-species replenish and addConcentration (#167), compartmental -ss output (#159), '
       'cached distinct-complex DOR context counting (#156), compartment sizeParameter load order (#105), '
       'distant-split per-complex refresh + an2 -connect parity (#116), negative/NaN elementary rate '
-      'constants refused at load and on parameter update (#181), zero-order synthesis volume conversion (#185), and species-level fixed ($) species handling (#186).')
+      'constants refused at load and on parameter update (#181), zero-order synthesis volume conversion (#185), '
+      'species-level fixed ($) species handling (#186), and Arrhenius rule/energy-pattern contexts, repeated sites, '
+      'ring opening, cooperativity equilibrium, and live RNF parameter updates (#183).')

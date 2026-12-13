@@ -272,7 +272,11 @@ namespace NFcore
 			virtual bool supportsDeferredMembershipUpdate() const {
 				return simpleMembership;
 			}
-			virtual double get_a() const;
+			void setLiveEnergyExpressions(
+					std::function<double()> phiExprFn,
+					std::function<double()> ea0ExprFn,
+					double ea0Val);
+			virtual void resetBaseRateFromSystemParamter();
 			virtual bool tryToAddAndReportChange(
 					Molecule *m, unsigned int reactantPos);
 			virtual bool tryToAddWithIndex(
@@ -302,13 +306,21 @@ namespace NFcore
 
 		private:
 			vector<EnergyPatternTerm> conditionalTerms;
+			vector<int> basePatternIndices;
 			vector<int> conditionComponentIndices;
+			vector<MoleculeType *> conditionPartnerTypes;
+			vector<int> conditionPartnerCompIndices;
+			vector<int> conditionPartnerEqClasses;
+			bool requiresPartnerCheck;
 			vector<std::uint64_t> conditionalComponentMasks;
 			bool componentMaskFastPath;
 			double baseEnergy;
 			double phi;
 			double RT;
 			bool isForward;
+			double staticEa0;
+			std::function<double()> phiExpression;
+			std::function<double()> ea0Expression;
 			bool simpleMembership;
 			bool compactFactorizedPropensity;
 			bool compactForwardPartnerPropensity;
@@ -334,6 +346,9 @@ namespace NFcore
 			bool tryToAddCompact(Molecule *m, unsigned int reactantPos,
 					int rxnIndex = -1);
 			void refreshCompactRateFactor();
+			void rebuildFactorCache();
+			bool conditionMatchesMolecule(Molecule *weightedMolecule,
+					unsigned int ci) const;
 
 			bool dependsOnEndpoint(MoleculeType *targetMoleculeType,
 					MoleculeType *changedMoleculeType,

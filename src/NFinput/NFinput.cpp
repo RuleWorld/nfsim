@@ -2702,6 +2702,7 @@ bool NFinput::initReactionRulePermutation(
 			int arrheniusStateChangeCount = 0;
 			MoleculeType *arrheniusStateMolecule = NULL;
 			string arrheniusStateComponent, arrheniusStateFrom, arrheniusStateTo;
+			string arrheniusStateSiteId;
 				for ( pStateChange = pListOfOperations->FirstChildElement("StateChange"); pStateChange != 0; pStateChange = pStateChange->NextSiblingElement("StateChange"))
 				{
 					++arrheniusStateChangeCount;
@@ -2722,6 +2723,7 @@ bool NFinput::initReactionRulePermutation(
 					if(!lookup(c, site, comps, symMap)) return false;
 					arrheniusStateMolecule = c->t->getMoleculeType();
 					arrheniusStateComponent = c->symPermutationName;
+					arrheniusStateSiteId = site;
 					// component::stateConstraintLabel is not populated by the XML
 					// reader. Resolve the source state directly from the operation's
 					// reactant site so state-change energy expansion has its ΔG sign.
@@ -2806,8 +2808,13 @@ bool NFinput::initReactionRulePermutation(
 				//would give you an error!)
 				// Capture binding site names for Arrhenius rule expansion (eBNGL)
 				string addBondSite1, addBondSite2;
+				string addBondSite1Id, addBondSite2Id;
+				MoleculeType *addBondType1 = NULL, *addBondType2 = NULL;
 				string deleteBondSite1, deleteBondSite2;
+				string deleteBondSite1Id, deleteBondSite2Id;
 				MoleculeType *deleteBondType1 = NULL, *deleteBondType2 = NULL;
+				bool deleteBondSeparatesProducts = true;
+				bool deleteBondKeepsProductsConnected = false;
 				int deleteBondCount = 0, addBondCount = 0;
 				TiXmlElement *pDeleteBond;
 				for ( pDeleteBond = pListOfOperations->FirstChildElement("DeleteBond");
@@ -2839,6 +2846,8 @@ bool NFinput::initReactionRulePermutation(
 					++deleteBondCount;
 					deleteBondSite1 = c1->symPermutationName;
 					deleteBondSite2 = c2->symPermutationName;
+					deleteBondSite1Id = site1;
+					deleteBondSite2Id = site2;
 					deleteBondType1 = c1->t->getMoleculeType();
 					deleteBondType2 = c2->t->getMoleculeType();
 
@@ -2861,6 +2870,8 @@ bool NFinput::initReactionRulePermutation(
 					}
 					bool separatesProducts = (productRelation == PRODUCTS_SEPARATE);
 					bool keepsProductsConnected = (productRelation == PRODUCTS_TOGETHER);
+					deleteBondSeparatesProducts = separatesProducts;
+					deleteBondKeepsProductsConnected = keepsProductsConnected;
 					if(!ts->addUnbindingTransform(c1->t, c1->symPermutationName, c2->t, c2->symPermutationName, separatesProducts, keepsProductsConnected)) return false;
 					if(verbose) {
 						cout<<"\t\t\t***Identified unbinding of site: "+c1->t->getMoleculeTypeName()+"("+c1->symPermutationName + ")";
@@ -2967,6 +2978,10 @@ bool NFinput::initReactionRulePermutation(
 						// Capture binding sites for Arrhenius rule expansion
 						addBondSite1 = c1->symPermutationName;
 						addBondSite2 = c2->symPermutationName;
+						addBondSite1Id = site1;
+						addBondSite2Id = site2;
+						addBondType1 = c1->t->getMoleculeType();
+						addBondType2 = c2->t->getMoleculeType();
 					}
 
 					if (verbose)
@@ -3296,33 +3311,28 @@ bool NFinput::initReactionRulePermutation(
 						// BNG2 Arrhenius format: [0]=phi (prefactor), [1]=Ea0 (activation energy)
 						string phi_v_str = pRateConstant->Attribute("value");
 						double rule_phi = 1.0;
-						try { rule_phi = NFutil::convertToDouble(phi_v_str); }
+						try { rule_phi = NFinput::evaluateEnergyExpression(phi_v_str, parameter); }
 						catch (...) {
-							if(parameter.find(phi_v_str) != parameter.end())
-								rule_phi = parameter.find(phi_v_str)->second;
-							else {
-								cerr << "Cannot resolve phi parameter '" << phi_v_str
-								     << "' for Arrhenius rule " << rxnName << endl;
-								return false;
-							}
+							cerr << "Cannot resolve phi parameter '" << phi_v_str
+							     << "' for Arrhenius rule " << rxnName << endl;
+							delete ts;
+							return false;
 						}
 
 						TiXmlElement *pRateConstant2 = pRateConstant->NextSiblingElement("RateConstant");
 						if (!pRateConstant2 || !pRateConstant2->Attribute("value")) {
 							cerr << "Arrhenius rule " << rxnName << " missing second (Ea0) RateConstant!" << endl;
+							delete ts;
 							return false;
 						}
 						string rateValue = pRateConstant2->Attribute("value");
 						double Ea0 = 0;
-						try { Ea0 = NFutil::convertToDouble(rateValue); }
+						try { Ea0 = NFinput::evaluateEnergyExpression(rateValue, parameter); }
 						catch (...) {
-							if(parameter.find(rateValue) != parameter.end())
-								Ea0 = parameter.find(rateValue)->second;
-							else {
-								cerr << "Cannot resolve Ea0 parameter '" << rateValue
-								     << "' for Arrhenius rule " << rxnName << endl;
-								return false;
-							}
+							cerr << "Cannot resolve Ea0 parameter '" << rateValue
+							     << "' for Arrhenius rule " << rxnName << endl;
+							delete ts;
+							return false;
 						}
 
 
@@ -3334,44 +3344,370 @@ bool NFinput::initReactionRulePermutation(
 							return false;
 						}
 
+						ArrheniusRuleContext xmlRuleCtx;
+						xmlRuleCtx.phiExpr = [s, phi_v_str]() -> double {
+							map<string, double> params = s->getParameterMap();
+							return NFinput::evaluateEnergyExpression(phi_v_str, params);
+						};
+						xmlRuleCtx.ea0Expr = [s, rateValue]() -> double {
+							map<string, double> params = s->getParameterMap();
+							return NFinput::evaluateEnergyExpression(rateValue, params);
+						};
+
+						auto baseEnergyCompName = [](MoleculeType *mt, const string &compName) -> string {
+							if (!mt || compName.empty()) return compName;
+							try {
+								int cIdx = mt->getCompIndexFromName(compName);
+								if (mt->isEquivalentComponent(cIdx)) {
+									return mt->getEquivalenceClassComponentNameFromComponentIndex(cIdx);
+								}
+							} catch (...) {}
+							return compName;
+						};
+
+						// Preserve rule-level reactant context (states, free sites, !+ wildcards,
+						// compartments, and 1-hop spectator bonds) across Arrhenius expansion,
+						// failing closed on unsupported multi-hop/cyclic spectator topologies.
+						auto populateXmlArrheniusContext = [&](
+								const std::set<string> &centerCompIds,
+								const std::map<string, int> &centerCompIdToSlot,
+								const std::map<int, string> &centerRuntimeBySlot) -> bool {
+							TiXmlElement *pRPs = pRxnRule->FirstChildElement("ListOfReactantPatterns");
+							if (!pRPs) return true;
+
+							struct XmlCompRec {
+								string id;
+								string name;
+								string state;
+								string numBonds;
+							};
+							struct XmlMolRec {
+								string id;
+								string name;
+								string compartment;
+								int rpIdx;
+								vector<XmlCompRec> comps;
+							};
+
+							vector<XmlMolRec> allMols;
+							map<string, int> molIdToIdx;
+							map<string, pair<int, int> > compIdToMolComp;
+							vector<pair<pair<int, int>, pair<int, int> > > allBonds;
+
+							int rpIdx = 0;
+							for (TiXmlElement *pRP = pRPs->FirstChildElement("ReactantPattern");
+									pRP != 0; pRP = pRP->NextSiblingElement("ReactantPattern"), ++rpIdx) {
+								string rpComp = pRP->Attribute("compartment") ? pRP->Attribute("compartment") : "";
+								TiXmlElement *pMols = pRP->FirstChildElement("ListOfMolecules");
+								if (pMols) {
+									for (TiXmlElement *pMol = pMols->FirstChildElement("Molecule");
+											pMol != 0; pMol = pMol->NextSiblingElement("Molecule")) {
+										XmlMolRec mr;
+										mr.id = pMol->Attribute("id") ? pMol->Attribute("id") : "";
+										mr.name = pMol->Attribute("name") ? pMol->Attribute("name") : "";
+										mr.compartment = pMol->Attribute("compartment")
+											? pMol->Attribute("compartment") : rpComp;
+										mr.rpIdx = rpIdx;
+										int mIdx = static_cast<int>(allMols.size());
+										molIdToIdx[mr.id] = mIdx;
+										TiXmlElement *pComps = pMol->FirstChildElement("ListOfComponents");
+										if (pComps) {
+											for (TiXmlElement *pComp = pComps->FirstChildElement("Component");
+													pComp != 0; pComp = pComp->NextSiblingElement("Component")) {
+												XmlCompRec cr;
+												cr.id = pComp->Attribute("id") ? pComp->Attribute("id") : "";
+												cr.name = pComp->Attribute("name") ? pComp->Attribute("name") : "";
+												cr.state = pComp->Attribute("state") ? pComp->Attribute("state") : "";
+												cr.numBonds = pComp->Attribute("numberOfBonds") ? pComp->Attribute("numberOfBonds") : "?";
+												int cIdx = static_cast<int>(mr.comps.size());
+												compIdToMolComp[cr.id] = make_pair(mIdx, cIdx);
+												mr.comps.push_back(cr);
+											}
+										}
+										allMols.push_back(mr);
+									}
+								}
+								TiXmlElement *pBonds = pRP->FirstChildElement("ListOfBonds");
+								if (pBonds) {
+									for (TiXmlElement *pBond = pBonds->FirstChildElement("Bond");
+											pBond != 0; pBond = pBond->NextSiblingElement("Bond")) {
+										string s1 = pBond->Attribute("site1") ? pBond->Attribute("site1") : "";
+										string s2 = pBond->Attribute("site2") ? pBond->Attribute("site2") : "";
+										if (compIdToMolComp.count(s1) && compIdToMolComp.count(s2)) {
+											allBonds.push_back(make_pair(compIdToMolComp[s1], compIdToMolComp[s2]));
+										}
+									}
+								}
+							}
+
+							// Map each reaction-center XML molecule index to its reactant slot (0 or 1).
+							map<int, int> molIdxToSlot;
+							for (const auto &kv : centerCompIdToSlot) {
+								auto it = compIdToMolComp.find(kv.first);
+								if (it == compIdToMolComp.end()) return false;
+								molIdxToSlot[it->second.first] = kv.second;
+							}
+
+							// Index bonds by (molIdx, compIdx) and verify 1-hop acyclic spectator structure.
+							map<pair<int, int>, pair<int, int> > bondPartnerBySite;
+							vector<int> spectatorDegree(allMols.size(), 0);
+							for (const auto &b : allBonds) {
+								const int m1 = b.first.first, c1 = b.first.second;
+								const int m2 = b.second.first, c2 = b.second.second;
+								const string &id1 = allMols[m1].comps[c1].id;
+								const string &id2 = allMols[m2].comps[c2].id;
+								const bool isCenterBond = (centerCompIds.count(id1) && centerCompIds.count(id2));
+								if (isCenterBond) continue;
+								const bool in1 = (molIdxToSlot.count(m1) != 0);
+								const bool in2 = (molIdxToSlot.count(m2) != 0);
+								if ((in1 && in2) || (!in1 && !in2)) {
+									cerr << "Arrhenius rule " << rxnName
+									     << " has cyclic or multi-hop reactant context unsupported by expansion." << endl;
+									return false;
+								}
+								bondPartnerBySite[make_pair(m1, c1)] = make_pair(m2, c2);
+								bondPartnerBySite[make_pair(m2, c2)] = make_pair(m1, c1);
+								if (!in1) spectatorDegree[m1]++;
+								if (!in2) spectatorDegree[m2]++;
+							}
+
+							for (int mIdx = 0; mIdx < static_cast<int>(allMols.size()); ++mIdx) {
+								if (molIdxToSlot.count(mIdx) != 0) continue;
+								if (spectatorDegree[mIdx] != 1) {
+									cerr << "Arrhenius rule " << rxnName
+									     << " has disconnected or cyclic spectator molecule unsupported by expansion." << endl;
+									return false;
+								}
+								for (int cIdx = 0; cIdx < static_cast<int>(allMols[mIdx].comps.size()); ++cIdx) {
+									const auto &cr = allMols[mIdx].comps[cIdx];
+									if (bondPartnerBySite.count(make_pair(mIdx, cIdx)) != 0) continue;
+									if (cr.numBonds == "+" || (cr.numBonds == "0" && cr.state.empty())) {
+										cerr << "Arrhenius rule " << rxnName
+										     << " has bond/unbound constraint on spectator molecule unsupported by expansion." << endl;
+										return false;
+									}
+								}
+							}
+
+							for (const auto &kv : molIdxToSlot) {
+								const int mIdx = kv.first;
+								const int slotIdx = kv.second;
+								const XmlMolRec &mr = allMols[mIdx];
+								MoleculeType *mt = s->getMoleculeTypeByName(mr.name);
+								if (!mt) return false;
+
+								if (!mr.compartment.empty()) {
+									Compartment *comp = s->getCompartment(mr.compartment);
+									if (!comp) return false;
+									xmlRuleCtx.reactantCompartments[slotIdx] = comp;
+								}
+
+								std::set<string> usedRuntimeSites;
+								auto crtIt = centerRuntimeBySlot.find(slotIdx);
+								if (crtIt != centerRuntimeBySlot.end() && !crtIt->second.empty()) {
+									usedRuntimeSites.insert(crtIt->second);
+								}
+
+								for (int cIdx = 0; cIdx < static_cast<int>(mr.comps.size()); ++cIdx) {
+									const XmlCompRec &cr = mr.comps[cIdx];
+									const bool isCenter = (centerCompIds.count(cr.id) != 0);
+									const bool requireEmpty = (cr.numBonds == "0");
+									const bool requireBound = (cr.numBonds == "+");
+									const bool hasState = !cr.state.empty() && cr.state != "?" && cr.state != "*";
+
+									if (isCenter) {
+										if (arrheniusStateChangeCount == 1) {
+											auto bpIt = bondPartnerBySite.find(make_pair(mIdx, cIdx));
+											if (bpIt != bondPartnerBySite.end()) {
+												const XmlMolRec &pMol = allMols[bpIt->second.first];
+												const XmlCompRec &pComp = pMol.comps[bpIt->second.second];
+												ArrheniusRuleSiteConstraint sc;
+												sc.reactantIdx = slotIdx;
+												sc.compName = (crtIt != centerRuntimeBySlot.end() && !crtIt->second.empty())
+													? crtIt->second : cr.name;
+												sc.partnerType = pMol.name;
+												sc.partnerComp = pComp.name;
+												sc.partnerCompartment = pMol.compartment;
+												for (const auto &pc : pMol.comps) {
+													if (!pc.state.empty() && pc.state != "?" && pc.state != "*") {
+														sc.partnerStates.emplace_back(pc.name, pc.state);
+													}
+												}
+												xmlRuleCtx.siteConstraints.push_back(std::move(sc));
+											} else if (requireEmpty || requireBound) {
+												ArrheniusRuleSiteConstraint sc;
+												sc.reactantIdx = slotIdx;
+												sc.compName = (crtIt != centerRuntimeBySlot.end() && !crtIt->second.empty())
+													? crtIt->second : cr.name;
+												sc.requireEmpty = requireEmpty;
+												sc.requireBound = requireBound;
+												xmlRuleCtx.siteConstraints.push_back(std::move(sc));
+											}
+										} else if (hasState) {
+											// Binding/unbinding center site also has a state constraint.
+											ArrheniusRuleSiteConstraint sc;
+											sc.reactantIdx = slotIdx;
+											sc.compName = (crtIt != centerRuntimeBySlot.end() && !crtIt->second.empty())
+												? crtIt->second : cr.name;
+											sc.stateName = cr.state;
+											xmlRuleCtx.siteConstraints.push_back(std::move(sc));
+										}
+										continue;
+									}
+
+									auto bpIt = bondPartnerBySite.find(make_pair(mIdx, cIdx));
+									const bool hasExplicitBond = (bpIt != bondPartnerBySite.end());
+									if (!hasState && !requireEmpty && !requireBound && !hasExplicitBond)
+										continue;
+
+									string runtimeName = cr.name;
+									if (mt->isEquivalentComponent(cr.name)) {
+										auto smIt = symMap.find(cr.id);
+										if (smIt != symMap.end() && !smIt->second.symPermutationName.empty()) {
+											runtimeName = smIt->second.symPermutationName;
+										} else {
+											vector<string> candidates;
+											int *eqIdx = nullptr;
+											int nEq = 0;
+											mt->getEquivalencyClass(eqIdx, nEq, cr.name);
+											for (int k = 0; k < nEq; ++k) {
+												string cname = mt->getComponentName(eqIdx[k]);
+												if (usedRuntimeSites.count(cname) == 0) {
+													candidates.push_back(cname);
+												}
+											}
+											if (candidates.size() != 1) {
+												cerr << "Arrhenius rule " << rxnName
+												     << " has ambiguous symmetric context on component '" << cr.name << "'." << endl;
+												return false;
+											}
+											runtimeName = candidates.front();
+										}
+									}
+									usedRuntimeSites.insert(runtimeName);
+
+									ArrheniusRuleSiteConstraint sc;
+									sc.reactantIdx = slotIdx;
+									sc.compName = runtimeName;
+									if (hasState) sc.stateName = cr.state;
+									sc.requireEmpty = requireEmpty && !hasExplicitBond;
+									sc.requireBound = requireBound && !hasExplicitBond;
+									if (hasExplicitBond) {
+										const XmlMolRec &pMol = allMols[bpIt->second.first];
+										const XmlCompRec &pComp = pMol.comps[bpIt->second.second];
+										sc.partnerType = pMol.name;
+										sc.partnerComp = pComp.name;
+										sc.partnerCompartment = pMol.compartment;
+										for (const auto &pc : pMol.comps) {
+											if (!pc.state.empty() && pc.state != "?" && pc.state != "*") {
+												sc.partnerStates.emplace_back(pc.name, pc.state);
+											}
+										}
+									}
+									xmlRuleCtx.siteConstraints.push_back(std::move(sc));
+								}
+							}
+							return true;
+						};
+
 						bool expanded = false;
 						if (addBondCount == 1 && deleteBondCount == 0 &&
 							arrheniusStateChangeCount == 0 &&
 							string(firstOperation->Value()) == "AddBond") {
-							if (ts->getNreactants() != 2) {
+							if (ts->getNreactants() != 2 && ts->getNreactants() != 1) {
 								cerr << "Arrhenius binding rule " << rxnName
-								     << " must have exactly two reactants." << endl;
+								     << " must have one or two reactant patterns." << endl;
 								delete ts;
 								return false;
 							}
-							MoleculeType *mt1 = ts->getTemplateMolecule(0)->getMoleculeType();
-							MoleculeType *mt2 = ts->getTemplateMolecule(1)->getMoleculeType();
+							if (!addBondType1 || !addBondType2) {
+								cerr << "Arrhenius binding rule " << rxnName
+								     << " could not resolve binding endpoints." << endl;
+								delete ts;
+								return false;
+							}
+							xmlRuleCtx.isIntramolecularBinding = (ts->getNreactants() == 1);
+							std::set<string> centerIds;
+							std::map<string, int> centerIdToSlot;
+							centerIds.insert(addBondSite1Id);
+							centerIds.insert(addBondSite2Id);
+							centerIdToSlot[addBondSite1Id] = 0;
+							centerIdToSlot[addBondSite2Id] = 1;
+							if (!populateXmlArrheniusContext(
+									centerIds, centerIdToSlot,
+									{{0, addBondSite1}, {1, addBondSite2}})) {
+								delete ts;
+								return false;
+							}
+							const string energyBind1 = baseEnergyCompName(addBondType1, addBondSite1);
+							const string energyBind2 = baseEnergyCompName(addBondType2, addBondSite2);
 							expanded = NFinput::createExpandedBindingReactions(
-								rxnName, rule_phi, Ea0, mt1, addBondSite1, mt2, addBondSite2,
+								rxnName, rule_phi, Ea0, addBondType1, addBondSite1,
+								addBondType2, addBondSite2,
 								s, parameter, allowedStates, blockSameComplexBinding, verbose,
-								reaction_count, true, false);
+								reaction_count, true, false,
+								energyBind1, energyBind2, xmlRuleCtx);
 						} else if (deleteBondCount == 1 && addBondCount == 0 &&
 							arrheniusStateChangeCount == 0 &&
 							string(firstOperation->Value()) == "DeleteBond") {
+							xmlRuleCtx.separatesProducts = deleteBondSeparatesProducts;
+							xmlRuleCtx.keepsProductsConnected = deleteBondKeepsProductsConnected;
+							std::set<string> centerIds;
+							std::map<string, int> centerIdToSlot;
+							centerIds.insert(deleteBondSite1Id);
+							centerIds.insert(deleteBondSite2Id);
+							centerIdToSlot[deleteBondSite1Id] = 0;
+							centerIdToSlot[deleteBondSite2Id] = 1;
+							if (!populateXmlArrheniusContext(
+									centerIds, centerIdToSlot,
+									{{0, deleteBondSite1}, {1, deleteBondSite2}})) {
+								delete ts;
+								return false;
+							}
 							// The reverse half emitted for a reversible binding rule uses
 							// BNG2's (1-phi) convention. A user-authored one-way
 							// unbinding rule instead applies phi to its own ΔG; map it
 							// through the reverse expansion's parameterization.
-							if (!isPairedArrheniusUnbindingDirection(pRxnRule))
+							if (!isPairedArrheniusUnbindingDirection(pRxnRule)) {
 								rule_phi = 1.0 - rule_phi;
+								if (xmlRuleCtx.phiExpr) {
+									auto origPhi = xmlRuleCtx.phiExpr;
+									xmlRuleCtx.phiExpr = [origPhi]() -> double { return 1.0 - origPhi(); };
+								}
+							}
+							const string energyDel1 = baseEnergyCompName(deleteBondType1, deleteBondSite1);
+							const string energyDel2 = baseEnergyCompName(deleteBondType2, deleteBondSite2);
 							expanded = NFinput::createExpandedBindingReactions(
 								rxnName, rule_phi, Ea0, deleteBondType1, deleteBondSite1,
 								deleteBondType2, deleteBondSite2, s, parameter, allowedStates,
-								blockSameComplexBinding, verbose, reaction_count, false, true);
+								blockSameComplexBinding, verbose, reaction_count, false, true,
+								energyDel1, energyDel2, xmlRuleCtx);
 						} else if (arrheniusStateChangeCount == 1 && addBondCount == 0 &&
 							deleteBondCount == 0 &&
 							string(firstOperation->Value()) == "StateChange") {
-							if (isReverseArrheniusStateDirection(pRxnRule))
+							std::set<string> centerIds;
+							std::map<string, int> centerIdToSlot;
+							centerIds.insert(arrheniusStateSiteId);
+							centerIdToSlot[arrheniusStateSiteId] = 0;
+							if (!populateXmlArrheniusContext(
+									centerIds, centerIdToSlot,
+									{{0, arrheniusStateComponent}})) {
+								delete ts;
+								return false;
+							}
+							if (isReverseArrheniusStateDirection(pRxnRule)) {
 								rule_phi = 1.0 - rule_phi;
+								if (xmlRuleCtx.phiExpr) {
+									auto origPhi = xmlRuleCtx.phiExpr;
+									xmlRuleCtx.phiExpr = [origPhi]() -> double { return 1.0 - origPhi(); };
+								}
+							}
+							const string energyComp = baseEnergyCompName(arrheniusStateMolecule, arrheniusStateComponent);
 							expanded = NFinput::createExpandedStateChangeReactions(
 								rxnName, rule_phi, Ea0, arrheniusStateMolecule,
 								arrheniusStateComponent, arrheniusStateFrom, arrheniusStateTo,
-								s, blockSameComplexBinding, verbose, reaction_count, true, false);
+								s, blockSameComplexBinding, verbose, reaction_count, true, false,
+								energyComp, xmlRuleCtx);
 						} else {
 							cerr << "Arrhenius rule " << rxnName
 							     << " has an unsupported or ambiguous reaction-center operation." << endl;

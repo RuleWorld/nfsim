@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <set>
 #include <cstdint>
+#include <functional>
 // Include various NFsim classes from other files
 #include "../NFscheduler/NFstream.h"
 #include "../NFutil/NFutil.hh"
@@ -762,6 +763,7 @@ namespace NFcore
 			void addParameter(const string& name,double value);
 			double getParameter(const string& name);
 			double* getParameterPtr(const string& name);
+			const map<string, double>& getParameterMap() const { return paramMap; }
 			void setParameter(const string& name, double value);
 			bool setCompartmentSizeParameter(const string& compartmentId, const string& parameterName);
 
@@ -1988,6 +1990,9 @@ namespace NFcore
 
 			MoleculeType *getMoleculeTypeOfReactantTemplate(int pos) const;
 			void setBaseRate(double newBaseRate,string newBaseRateName);
+			void setBaseRateExpression(std::function<double()> expression) {
+				baseRateExpression = std::move(expression);
+			}
 			virtual void resetBaseRateFromSystemParamter();
 			void applyZeroOrderVolumeScaling(Compartment* productCompartment);
 			void refreshZeroOrderVolumeFactor();
@@ -2285,6 +2290,7 @@ namespace NFcore
 
 			double baseRate;
 			string baseRateParameterName;
+			std::function<double()> baseRateExpression;
 			Compartment* zeroOrderCompartment = 0;
 			bool zeroOrderVolumeScaling = false;
 			double zeroOrderUnscaledBaseRate = 0.0;

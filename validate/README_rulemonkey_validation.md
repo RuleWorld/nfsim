@@ -1,10 +1,6 @@
 # RuleMonkey Validation Framework
 
-> **Note:** RuleMonkey mode (`-rm`, `-rulemonkey`) is disabled in NFsim v2.0.0
-> because of the problems in issue #116, so this validator cannot run against
-> that release.
-
-This validator runs paired NFsim simulations in standard mode and RuleMonkey mode, then writes reproducible metrics and plots.
+This validator runs paired NFsim simulations in standard mode and RuleMonkey mode (`-rm` / `-rulemonkey`), then writes reproducible metrics and plots.
 
 ## What it measures
 

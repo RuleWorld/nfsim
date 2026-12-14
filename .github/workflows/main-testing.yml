@@ -70,13 +70,16 @@ jobs:
       # Build your program with the given configuration
       run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}}
 
-    - name: Component overlap regression
+    - name: Built-in C++ unit tests
       shell: bash
-      run: ./build/NFsim -test templateMolecule
-
-    - name: Compartment volume conversion regression
-      shell: bash
-      run: ./build/NFsim -test system
+      run: |
+        set -e
+        for t in templateMolecule system mappingSet reactionClass energyPattern \
+                 reactantTree compartment molecule complex moleculeType observable \
+                 mapping util rng commandLineParser mathFuncParser; do
+          echo "=== Running -test $t ==="
+          ./build/NFsim -test "$t"
+        done
 
     - name: Set up Python
       uses: actions/setup-python@v5
@@ -86,7 +89,7 @@ jobs:
       uses: actions/cache@v4
       with:
         path: ~/.cache/pip
-        key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
+        key: ${{ runner.os }}-pip-${{ hashFiles('validate/requirements.txt') }}
         restore-keys: |
           ${{ runner.os }}-pip-
           ${{ runner.os }}-
@@ -96,6 +99,8 @@ jobs:
         pip install -r validate/requirements.txt
     - name: Focused XML port regressions
       run: python validate/regressions/check_xml_ports.py build/NFsim
+    - name: Cross-mode regression matrix
+      run: python validate/regressions/check_mode_matrix.py build/NFsim
     - name: Validation (retry up to 3x)
       run: |
         python validate/validate.py validate/. || python validate/validate.py validate/. || python validate/validate.py validate/.
@@ -123,3 +128,43 @@ jobs:
       with:
         name: NFsim_bin_${{ matrix.os }}
         path: ${{github.workspace}}/bundle_${{ matrix.os }}
+
+  sanitizers:
+    runs-on: ubuntu-22.04
+    steps:
+    - uses: actions/checkout@v4
+    - name: Configure ASan + UBSan build
+      run: |
+        cmake -B ${{github.workspace}}/build-asan \
+          -DNFSIM_ENABLE_LTO=OFF \
+          -DCMAKE_CXX_FLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all" \
+          -DCMAKE_C_FLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all" \
+          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+    - name: Build ASan + UBSan
+      run: cmake --build ${{github.workspace}}/build-asan -j$(nproc)
+    - name: Built-in C++ unit tests (ASan + UBSan)
+      env:
+        ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1"
+        UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+      run: |
+        set -e
+        for t in templateMolecule system mappingSet reactionClass energyPattern \
+                 reactantTree compartment molecule complex moleculeType observable \
+                 mapping util rng commandLineParser mathFuncParser; do
+          echo "=== Running ASan+UBSan -test $t ==="
+          ./build-asan/NFsim -test "$t"
+        done
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - name: Cross-mode regression matrix (ASan + UBSan)
+      env:
+        ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1"
+        UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+      run: python validate/regressions/check_mode_matrix.py build-asan/NFsim
+    - name: Focused XML port regressions (ASan + UBSan)
+      env:
+        ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1"
+        UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+      run: python validate/regressions/check_xml_ports.py build-asan/NFsim

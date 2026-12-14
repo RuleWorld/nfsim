@@ -1002,7 +1002,7 @@ namespace NFcore
 			// NETGEN -- is this needed?
 			bool useComplex;     /*!< sets whether or not to dynamically track complexes */
 			bool useBinaryOutput; /*!< set to true to turn on binary output of data */
-			bool evaluateComplexScopedLocalFunctions; /*!< set to true to turn on enable complex-scoped local functions */
+			bool evaluateComplexScopedLocalFunctions = true; /*!< set to true to turn on enable complex-scoped local functions */
 			int universalTraversalLimit; /*!< sets depth to traverse molecules when updating reactant lists */
 			bool onTheFlyObservables;    /*!< sets whether or not observables are calculated on the fly */
 		    bool outputGlobalFunctionValues; /*< set to true to output the value of all global functions at each output step */
@@ -1025,13 +1025,13 @@ namespace NFcore
 			double nextTimeTableFiring(double &hazardLeft, double tLim, double readEnd, double hmax);
 			bool advanceTimeTables(double tStop);
 		    bool anyRxnTagged; /*< sets whether any reaction is tagged for output when it fires */
-		    bool connectivityFlag; /* Whether to infer and use reaction connectivity  for updating molecule rxn membership*/
+		    bool connectivityFlag = false; /* Whether to infer and use reaction connectivity  for updating molecule rxn membership*/
 		    bool trackConnected = false; /* Whether to track connected reactions after each reaction firing. Useful for debugging */
 		    bool printConnected = false; /* Whether to print connected reactions at the beginning of the simulation. Useful for debugging */
 			bool outputMoleculeTypesFile; /* Output molecule types (default: false) */
 			bool outputRxnFiringCountsFile; /* Output reaction firing counts (default: false) */
 		    bool trackRxnNumber = false; /* Whether to track reaction numbers instead of names for minimizing file size */
-		    double lastRxnTime; /* Time when the last reaction was fired */
+		    double lastRxnTime = 0.0; /* Time when the last reaction was fired */
 			bool reactionTrackingEnabled = false; /* tells if reaction tracking is on, for rxnlog argument */
 
 			double numberPerQuantityUnit;  // 0.0 means unset (no conversion)
@@ -1042,7 +1042,7 @@ namespace NFcore
 			
 			/* Compartments for cBNGL spatial models */
 			map<string, Compartment*> compartments;  // Map of compartment ID to Compartment object
-			mutable Compartment* defaultCompartment;  // Default compartment for backwards compatibility
+			mutable Compartment* defaultCompartment = nullptr;  // Default compartment for backwards compatibility
 
 			EnergyFunction *energyFunction;  /* Holds eBNGL energy patterns and expansion parameters */
 

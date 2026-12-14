@@ -198,6 +198,8 @@ namespace NFcore
 		/* Compartment constraints for cBNGL */
 		Compartment* getCompartment() const { return compartment; }
 		void setCompartment(Compartment* comp) { compartment = comp; }
+		Compartment* getSpeciesCompartment() const { return speciesCompartment; }
+		void setSpeciesCompartment(Compartment* comp) { speciesCompartment = comp; }
 		string getCompartmentId() const;
 
 	protected:
@@ -318,6 +320,7 @@ namespace NFcore
 
 		/* Compartment for cBNGL spatial models */
 		Compartment *compartment;
+		Compartment *speciesCompartment;
 
 	};
 

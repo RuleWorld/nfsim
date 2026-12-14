@@ -469,7 +469,9 @@ namespace NFcore
 		public:
 			MoveTransformation(Compartment * newCompartment, bool moveConnected = false);
 			MoveTransformation(Compartment * newCompartment, TemplateMolecule * tm, bool moveConnected = false,
-				int reactantIndex = -1, const vector<int> &excludedMappingIndices = vector<int>());
+				int reactantIndex = -1, const vector<int> &excludedMappingIndices = vector<int>(),
+				bool isSpeciesTransport = false, Compartment * sourceCompartment = NULL,
+				bool flipOrientation = false, System * system = NULL);
 			virtual ~MoveTransformation() {};
 			virtual void apply(Mapping *m, MappingSet **ms);
 			// AS2023 - alternative call sig to store a log of the transform
@@ -478,11 +480,21 @@ namespace NFcore
 			virtual TemplateMolecule * getTemplateMolecule() const {return this->tm;};
 
 			bool isMoveConnected() const { return moveConnected; }
+			bool isSpeciesTransportMove() const { return isSpeciesTransport; }
+			Compartment * getNewCompartment() const { return newCompartment; }
+			Compartment * getSourceCompartment() const { return sourceCompartment; }
+			bool getFlipOrientation() const { return flipOrientation; }
+			bool isExcludedMolecule(Molecule *mol, MappingSet **ms) const;
+			bool mapSpeciesMoleculeCompartment(Molecule *mol, Compartment *actualSource, Compartment *&mapped) const;
 
 		protected:
 			Compartment * newCompartment;
+			Compartment * sourceCompartment;
 			TemplateMolecule * tm;
 			bool moveConnected;
+			bool isSpeciesTransport;
+			bool flipOrientation;
+			System * system;
 			int reactantIndex;
 			vector<int> excludedMappingIndices;
 	};

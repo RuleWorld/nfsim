@@ -1,0 +1,26 @@
+begin model
+begin parameters
+  kf 0.002
+  kr 0.2
+end parameters
+begin compartments
+  EC 3 4
+  PM 2 2 EC
+  CP 3 3 PM
+end compartments
+begin molecule types
+  L(r)
+  R(l)
+end molecule types
+begin seed species
+  L(r)@EC 300
+  R(l)@PM 200
+end seed species
+begin observables
+  Molecules LR L(r!1).R(l!1)
+end observables
+begin reaction rules
+  @EC:L(r) + @PM:R(l) <-> @PM:L(r!1).R(l!1) kf, kr
+end reaction rules
+end model
+writeXML()

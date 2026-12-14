@@ -191,7 +191,9 @@ namespace NFcore
 				specified compartment.
 				@author Achyudhan
 			*/
-			bool addMoveTransform(TemplateMolecule *t, Compartment *c, bool moveConnected = false);
+			bool addMoveTransform(TemplateMolecule *t, Compartment *c, bool moveConnected = false,
+				bool isSpeciesTransport = false, Compartment *sourceCompartment = NULL,
+				bool flipOrientation = false, System *system = NULL);
 
 			/*!
 				Adds a create species transform (this was formerly "addAddMolecule")
@@ -520,6 +522,8 @@ namespace NFcore
 			/*! Whether any bond this rule deletes has a product-side condition: its two
 			    molecules must separate ("+") or must stay in one complex ("."). */
 			bool hasProductSideCheck;
+			bool checkTransportCompartmentTopology( MappingSet ** mappingSets ) const;
+			bool hasMoveTransform;
 
 			/*! Whether the rule's product patterns can never form; see setProductsCannotForm(). */
 			bool productsCannotForm;

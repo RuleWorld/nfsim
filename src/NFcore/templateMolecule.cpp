@@ -100,6 +100,7 @@ TemplateMolecule::TemplateMolecule(MoleculeType * moleculeType){
 
 	this->mappedTm = NULL;
 	this->compartment = NULL;
+	this->speciesCompartment = NULL;
 }
 
 
@@ -1715,6 +1716,13 @@ bool TemplateMolecule::compareImpl(Molecule *m, ReactantContainer *rc, MappingSe
 		}
 	}
 
+	// Check species-level compartment constraint (@C: prefix)
+	if (this->speciesCompartment != NULL) {
+		if (m->getSpeciesCompartment() != this->speciesCompartment) {
+			clear(); return false;
+		}
+	}
+
 
 	if(!checkBasicComponents(m)) {
 		clear(); return false;
@@ -1859,6 +1867,11 @@ bool TemplateMolecule::isTemplateCompatible(TemplateMolecule * tm) {
 	// Check for compartment compatibility
 	if (this->compartment != NULL && tm->compartment != NULL) {
 		if (this->compartment != tm->compartment) {
+			return false;
+		}
+	}
+	if (this->speciesCompartment != NULL && tm->speciesCompartment != NULL) {
+		if (this->speciesCompartment != tm->speciesCompartment) {
 			return false;
 		}
 	}

@@ -954,6 +954,46 @@ with tempfile.TemporaryDirectory() as temporary:
             if line and not line.startswith('#')]
     assert float(rows[-1][1]) == 0.0, rows
 
+    # --- Issue #185: Zero-order synthesis volume scaling ---
+    # 1. NumberPerQuantityUnit is NOT applied to zero-order synthesis (matches BioNetGen Rxn.pm)
+    npqu_xml = folder / 'issue185_npqu.xml'
+    ET.ElementTree(load('issue185_npqu')).write(npqu_xml)
+    aec_vals = []
+    for seed in range(1, 26):
+        out = folder / f'issue185_npqu_{seed}.gdat'
+        proc = subprocess.run(
+            [BINARY, '-xml', str(npqu_xml), '-sim', '20', '-oSteps', '20',
+             '-seed', str(seed), '-o', str(out)],
+            cwd=temporary, capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        rows = [line.split() for line in out.read_text().splitlines()
+                if line and not line.startswith('#')]
+        aec_vals.append(float(rows[-1][1]))
+    aec_mean = sum(aec_vals) / len(aec_vals)
+    # Exact expectation: ks * V_EC * t = 2.5 * 4 * 20 = 200 (not 600)
+    assert abs(aec_mean - 200.0) < 15.0, aec_mean
+
+    # 2. Multi-compartment zero-order synthesis warns and applies no volume factor
+    mc_xml = folder / 'issue185_multi_comp.xml'
+    ET.ElementTree(load('issue185_multi_comp')).write(mc_xml)
+    cec_vals = []
+    for seed in range(1, 26):
+        out = folder / f'issue185_mc_{seed}.gdat'
+        proc = subprocess.run(
+            [BINARY, '-xml', str(mc_xml), '-sim', '20', '-oSteps', '20',
+             '-seed', str(seed), '-o', str(out)],
+            cwd=temporary, capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        if seed == 1:
+            assert 'multiple compartments' in proc.stderr, proc.stderr
+        rows = [line.split() for line in out.read_text().splitlines()
+                if line and not line.startswith('#')]
+        cec_vals.append(float(rows[-1][1]))
+        assert float(rows[-1][1]) == float(rows[-1][2]), rows[-1]
+    cec_mean = sum(cec_vals) / len(cec_vals)
+    # Exact expectation: ks * t = 2.5 * 20 = 50 (not 200)
+    assert abs(cec_mean - 50.0) < 10.0, cec_mean
+
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
       'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '
@@ -967,5 +1007,5 @@ print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling,
       'molecule-scope RNF set/update refresh (#176), newly synthesized species-scope local functions (#175), '
       'deferred fixed-species replenish and addConcentration (#167), compartmental -ss output (#159), '
       'cached distinct-complex DOR context counting (#156), compartment sizeParameter load order (#105), '
-      'distant-split per-complex refresh + an2 -connect parity (#116), and negative/NaN elementary rate '
-      'constants refused at load and on parameter update (#181).')
+      'distant-split per-complex refresh + an2 -connect parity (#116), negative/NaN elementary rate '
+      'constants refused at load and on parameter update (#181), and zero-order synthesis volume conversion (#185).')

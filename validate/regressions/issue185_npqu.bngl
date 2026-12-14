@@ -1,0 +1,19 @@
+setOption("NumberPerQuantityUnit",3)
+begin model
+begin parameters
+  ks 2.5
+end parameters
+begin compartments
+  EC 3 4
+end compartments
+begin molecule types
+  A()
+end molecule types
+begin observables
+  Molecules Aec A()@EC
+end observables
+begin reaction rules
+  0 -> A()@EC ks
+end reaction rules
+end model
+writeXML()

@@ -3145,21 +3145,59 @@ bool NFinput::initReactionRulePermutation(
 				double volumeConversion = 1.0;
 				Compartment *productComp = NULL;
 				if (ts->getNreactants() == 0) {
-					for (size_t i = 0; i < productCompartments.size(); i++) {
-						Compartment *c = productCompartments[i];
-						if (c != NULL) {
-							if (productComp == NULL ||
-								c->getSpatialDimensions() < productComp->getSpatialDimensions()) {
-								productComp = c;
+					// Determine the species compartment of each ProductPattern,
+					// matching BioNetGen's Rxn.pm zero-order unit conversion
+					// (RuleWorld/nfsim#185): if all products share one compartment,
+					// scale by its size alone (without NumberPerQuantityUnit); if
+					// products span multiple compartments, warn and apply no factor.
+					vector<Compartment *> productPatternComps;
+					if (pListOfProductPatterns) {
+						for (TiXmlElement *pProd = pListOfProductPatterns->FirstChildElement("ProductPattern");
+								pProd != 0; pProd = pProd->NextSiblingElement("ProductPattern")) {
+							TiXmlElement *pListOfMols = pProd->FirstChildElement("ListOfMolecules");
+							if (!pListOfMols) continue;
+							bool hasRealMolecule = false;
+							Compartment *patternSpComp = NULL;
+							if (pProd->Attribute("compartment")) {
+								patternSpComp = s->getCompartment(pProd->Attribute("compartment"));
+							}
+							for (TiXmlElement *pMol = pListOfMols->FirstChildElement("Molecule");
+									pMol != 0; pMol = pMol->NextSiblingElement("Molecule")) {
+								string mName = pMol->Attribute("name") ? pMol->Attribute("name") : "";
+								if (mName == "Null" || mName == "NULL" || mName == "null" ||
+										mName == "Trash" || mName == "TRASH" || mName == "trash") {
+									continue;
+								}
+								hasRealMolecule = true;
+								if (pMol->Attribute("compartment")) {
+									Compartment *mc = s->getCompartment(pMol->Attribute("compartment"));
+									if (mc != NULL && (patternSpComp == NULL ||
+											mc->getSpatialDimensions() < patternSpComp->getSpatialDimensions())) {
+										patternSpComp = mc;
+									}
+								}
+							}
+							if (hasRealMolecule && patternSpComp != NULL) {
+								productPatternComps.push_back(patternSpComp);
 							}
 						}
 					}
 
-					if (productComp != NULL) {
-						volumeConversion = productComp->getSize();
-						double npqu = s->getNumberPerQuantityUnit();
-						if (npqu > 0.0) {
-							volumeConversion *= npqu;
+					if (!productPatternComps.empty()) {
+						bool allSame = true;
+						for (size_t i = 1; i < productPatternComps.size(); ++i) {
+							if (productPatternComps[i] != productPatternComps[0]) {
+								allSame = false;
+								break;
+							}
+						}
+						if (allSame) {
+							productComp = productPatternComps[0];
+							volumeConversion = productComp->getSize();
+						} else {
+							cerr << "Warning: ReactionRule '" << rxnName
+							     << "' synthesizes products in multiple compartments; "
+							     << "applying no volume scaling factor (matching BioNetGen)." << endl;
 						}
 					}
 				}

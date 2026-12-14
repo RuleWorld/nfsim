@@ -533,10 +533,10 @@ void ReactionClass::applyZeroOrderVolumeScaling(Compartment *productCompartment)
 
 void ReactionClass::refreshZeroOrderVolumeFactor() {
 	if (!zeroOrderVolumeScaling || zeroOrderCompartment == 0) return;
-	double scaledVolume = zeroOrderCompartment->getSize();
-	if (system != 0 && system->getNumberPerQuantityUnit() > 0.0)
-		scaledVolume *= system->getNumberPerQuantityUnit();
-	volumeConversionFactor = scaledVolume;
+	// BioNetGen's Rxn.pm (get_intensive_to_extensive_units_conversion) applies
+	// NumberPerQuantityUnit only to reactions of order >= 2; zero-order
+	// synthesis scales by the product compartment size alone (RuleWorld/nfsim#185).
+	volumeConversionFactor = zeroOrderCompartment->getSize();
 }
 
 void ReactionClass::setReactantVolumeCompartments(const vector<Compartment*>& compartments) {

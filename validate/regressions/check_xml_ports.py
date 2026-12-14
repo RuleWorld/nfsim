@@ -1,4 +1,4 @@
-"""Focused XML regressions for RuleWorld/nfsim#102, #104, #105, #106, #107, #115, #116, #156, #159, #160, #162, #163, #164, #165, #167, #168, #170, #173, #175, #176, #177 and #178."""
+"""Focused XML regressions for RuleWorld/nfsim#102, #104, #105, #106, #107, #115, #116, #156, #159, #160, #162, #163, #164, #165, #167, #168, #170, #173, #175, #176, #177, #178 and #181."""
 import pathlib
 import math
 import re
@@ -822,6 +822,138 @@ with tempfile.TemporaryDirectory() as temporary:
     assert an2_full.read_text() == an2_prof_gdat.read_text(), '#177: an2 -profile differed'
     assert 'template_compare_calls' in an2_prof_tsv.read_text()
 
+    # A negative or NaN elementary rate constant is refused at load (whether
+    # given by a parameter or a literal) and when set negative after load (#181).
+    neg_param = load('issue181')
+    neg_param.find(".//Parameter[@id='k']").set('value', '-1')
+    neg_param.find(".//Parameter[@id='k']").set('expr', '-1')
+    proc, text, data = run(neg_param, folder, 'issue181_neg_param')
+    assert proc.returncode == 1, (proc.returncode, text)
+    assert 'negative or non-numeric rate constant' in text and 'R1' in text, text
+    assert not data, data
+
+    neg_literal = load('issue181')
+    neg_literal.find(".//ReactionRule[@name='R1']//RateConstant").set('value', '-1')
+    proc, text, data = run(neg_literal, folder, 'issue181_neg_literal')
+    assert proc.returncode == 1, (proc.returncode, text)
+    assert 'negative or non-numeric rate constant' in text and 'R1' in text, text
+    assert not data, data
+
+    nan_param = load('issue181')
+    nan_param.find(".//Parameter[@id='k']").set('value', 'NaN')
+    nan_param.find(".//Parameter[@id='k']").set('expr', 'NaN')
+    proc, text, data = run(nan_param, folder, 'issue181_nan_param')
+    assert proc.returncode == 1, (proc.returncode, text)
+    assert not data, data
+
+    # Negative at load via RNF script that later raises k must still be refused at load.
+    neg_rnf_xml = folder / 'issue181_neg_rnf.xml'
+    ET.ElementTree(neg_param).write(neg_rnf_xml)
+    neg_rnf_out = folder / 'issue181_neg_rnf.gdat'
+    neg_rnf = folder / 'issue181_neg_rnf.rnf'
+    neg_rnf.write_text(
+        '-xml issue181_neg_rnf.xml\n'
+        '-o issue181_neg_rnf.gdat\n'
+        '-seed 1\n'
+        'begin\n'
+        'sim 1 1\n'
+        'set k 5\n'
+        'update\n'
+        'sim 1 1\n'
+        'end\n'
+    )
+    proc = subprocess.run([BINARY, '-rnf', str(neg_rnf)], cwd=temporary,
+                          capture_output=True, text=True, timeout=30)
+    text = proc.stdout + proc.stderr
+    assert proc.returncode == 1, (proc.returncode, text)
+    assert 'negative or non-numeric rate constant' in text and 'R1' in text, text
+    assert not neg_rnf_out.exists(), neg_rnf_out.read_text()
+
+    # Positive at load, then set negative in an RNF script: refused on update.
+    pos_rnf_xml = folder / 'issue181_pos_rnf.xml'
+    ET.ElementTree(load('issue181')).write(pos_rnf_xml)
+    pos_rnf = folder / 'issue181_pos_rnf.rnf'
+    pos_rnf.write_text(
+        '-xml issue181_pos_rnf.xml\n'
+        '-o issue181_pos_rnf.gdat\n'
+        '-seed 1\n'
+        'begin\n'
+        'set k -1\n'
+        'update\n'
+        'sim 1 1\n'
+        'end\n'
+    )
+    proc = subprocess.run([BINARY, '-rnf', str(pos_rnf)], cwd=temporary,
+                          capture_output=True, text=True, timeout=30)
+    text = proc.stdout + proc.stderr
+    assert proc.returncode == 1, (proc.returncode, text)
+    assert 'cannot be negative' in text and 'R1' in text and "'k'" in text, text
+
+    # Zero at load, then set negative in an RNF script: refused on update.
+    zero_model = load('issue181')
+    zero_model.find(".//Parameter[@id='k']").set('value', '0')
+    zero_model.find(".//Parameter[@id='k']").set('expr', '0')
+    zero_rnf_xml = folder / 'issue181_zero_rnf.xml'
+    ET.ElementTree(zero_model).write(zero_rnf_xml)
+    zero_to_neg = folder / 'issue181_zero_to_neg.rnf'
+    zero_to_neg.write_text(
+        '-xml issue181_zero_rnf.xml\n'
+        '-o issue181_zero_to_neg.gdat\n'
+        '-seed 1\n'
+        'begin\n'
+        'set k -1\n'
+        'update\n'
+        'sim 1 1\n'
+        'end\n'
+    )
+    proc = subprocess.run([BINARY, '-rnf', str(zero_to_neg)], cwd=temporary,
+                          capture_output=True, text=True, timeout=30)
+    text = proc.stdout + proc.stderr
+    assert proc.returncode == 1, (proc.returncode, text)
+    assert 'cannot be negative' in text and 'R1' in text and "'k'" in text, text
+
+    # Control: zero at load raised to 5 still works, and positive lowered to 0 still works.
+    zero_to_pos_out = folder / 'issue181_zero_to_pos.gdat'
+    zero_to_pos = folder / 'issue181_zero_to_pos.rnf'
+    zero_to_pos.write_text(
+        '-xml issue181_zero_rnf.xml\n'
+        '-o issue181_zero_to_pos.gdat\n'
+        '-seed 1\n'
+        'begin\n'
+        'sim 1 1\n'
+        'set k 5\n'
+        'update\n'
+        'sim 1 1\n'
+        'end\n'
+    )
+    proc = subprocess.run([BINARY, '-rnf', str(zero_to_pos)], cwd=temporary,
+                          capture_output=True, text=True, timeout=30)
+    text = proc.stdout + proc.stderr
+    assert proc.returncode == 0 and zero_to_pos_out.exists(), (proc.returncode, text)
+    rows = [line.split() for line in zero_to_pos_out.read_text().splitlines()
+            if line and not line.startswith('#')]
+    assert float(rows[1][1]) == 0.0 and float(rows[-1][1]) > 90.0, rows
+
+    pos_to_zero_out = folder / 'issue181_pos_to_zero.gdat'
+    pos_to_zero = folder / 'issue181_pos_to_zero.rnf'
+    pos_to_zero.write_text(
+        '-xml issue181_pos_rnf.xml\n'
+        '-o issue181_pos_to_zero.gdat\n'
+        '-seed 1\n'
+        'begin\n'
+        'set k 0\n'
+        'update\n'
+        'sim 1 1\n'
+        'end\n'
+    )
+    proc = subprocess.run([BINARY, '-rnf', str(pos_to_zero)], cwd=temporary,
+                          capture_output=True, text=True, timeout=30)
+    text = proc.stdout + proc.stderr
+    assert proc.returncode == 0 and pos_to_zero_out.exists(), (proc.returncode, text)
+    rows = [line.split() for line in pos_to_zero_out.read_text().splitlines()
+            if line and not line.startswith('#')]
+    assert float(rows[-1][1]) == 0.0, rows
+
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
       'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '
@@ -835,4 +967,5 @@ print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling,
       'molecule-scope RNF set/update refresh (#176), newly synthesized species-scope local functions (#175), '
       'deferred fixed-species replenish and addConcentration (#167), compartmental -ss output (#159), '
       'cached distinct-complex DOR context counting (#156), compartment sizeParameter load order (#105), '
-      'and distant-split per-complex refresh + an2 -connect parity (#116).')
+      'distant-split per-complex refresh + an2 -connect parity (#116), and negative/NaN elementary rate '
+      'constants refused at load and on parameter update (#181).')

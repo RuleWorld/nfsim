@@ -1797,7 +1797,7 @@ DOR2RxnClass::DOR2RxnClass(
 	// DOR reactant2
 	//Array to double check that we have used all pointer references we have created
 	bool *hasMatched2 = new bool [transformationSet->getNumOfTransformations(DORreactantIndex2)];
-	for (int i=0; i<transformationSet->getNumOfTransformations(DORreactantIndex1); i++) hasMatched2[i]=false;
+	for (int i=0; i<transformationSet->getNumOfTransformations(DORreactantIndex2); i++) hasMatched2[i]=false;
 
 	//make sure that we have the right number of functions and argument names
 	if((unsigned)function2->getNumOfArgs()!=lfArgumentPointerNameList2.size()) {

@@ -1,0 +1,26 @@
+begin model
+begin parameters
+ k 0.1
+end parameters
+begin molecule types
+ A(d,m~0~1)
+end molecule types
+begin seed species
+ A(d!1,m~0).A(d!1,m~0) 1000
+ A(d!1,m~0).A(d!1,m~1) 2000
+ A(d!1,m~1).A(d!1,m~1) 1000
+end seed species
+begin observables
+ Species D00 A(d!1,m~0).A(d!1,m~0)
+ Species D01 A(d!1,m~0).A(d!1,m~1)
+ Species D11 A(d!1,m~1).A(d!1,m~1)
+ Molecules Am1 A(m~1)
+end observables
+begin functions
+ f(x) k*(1+3*Am1(x))
+end functions
+begin reaction rules
+ A(d!1)%x.A(d!1) -> 0 0.5*f(x) DeleteMolecules
+end reaction rules
+end model
+writeXML()

@@ -312,16 +312,28 @@ static int distinctComplexesOf(Container *rc, int size)
 	             - s_complexScratch.begin());
 }
 
-int NFcore::countDistinctComplexes(ReactantList *rl)
+int NFcore::countDistinctComplexes(ReactantList *rl, const System *sys)
 {
 	if (!rl->mayShareComplexes()) return rl->size();
-	return distinctComplexesOf(rl, rl->size());
+	uint64_t topoGen = sys ? sys->getComplexTopologyGeneration() : 0;
+	int cached = 0;
+	if (sys && rl->getCachedDistinctComplexCount(topoGen, cached))
+		return cached;
+	int count = distinctComplexesOf(rl, rl->size());
+	if (sys) rl->setCachedDistinctComplexCount(topoGen, count);
+	return count;
 }
 
-int NFcore::countDistinctComplexes(ReactantTree *tree)
+int NFcore::countDistinctComplexes(ReactantTree *tree, const System *sys)
 {
 	if (!tree->mayShareComplexes()) return tree->size();
-	return distinctComplexesOf(tree, tree->size());
+	uint64_t topoGen = sys ? sys->getComplexTopologyGeneration() : 0;
+	int cached = 0;
+	if (sys && tree->getCachedDistinctComplexCount(topoGen, cached))
+		return cached;
+	int count = distinctComplexesOf(tree, tree->size());
+	if (sys) tree->setCachedDistinctComplexCount(topoGen, count);
+	return count;
 }
 
 double NFcore::perComplexRateFactorSum(ReactantTree *tree)
@@ -640,7 +652,7 @@ int BasicRxnClass::getCorrectedReactantCount(unsigned int reactantIndex) const
 	// per complex.  (This count never collapsed it: a list notes that its matches
 	// may share a complex only for a context reactant.)
 	if (contextCountsPerComplex[reactantIndex] && !isPopulationType[reactantIndex]) {
-		return countDistinctComplexes(reactantLists[reactantIndex]);
+		return countDistinctComplexes(reactantLists[reactantIndex], system);
 	}
 
 	return isPopulationType[reactantIndex] ?

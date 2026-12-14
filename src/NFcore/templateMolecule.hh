@@ -120,6 +120,8 @@ namespace NFcore
 		/* functions that are needed to match to a molecule instance */
 		bool compare(Molecule *m);
 		bool compare(Molecule *m, ReactantContainer *rc, MappingSet *ms,bool holdMolClearToEnd=false,vector<MappingSet*>* v = 0);
+		bool compareImpl(Molecule *m, ReactantContainer *rc, MappingSet *ms, bool holdMolClearToEnd, vector<MappingSet*> *symmetricMappingSet);
+		bool compareProfiled(Molecule *m, ReactantContainer *rc, MappingSet *ms, bool holdMolClearToEnd, vector<MappingSet*> *symmetricMappingSet);
 
 		/* Maps the pattern headed by this template onto m in every way that
 		   differs in what the rule changes, pushing one MappingSet per match

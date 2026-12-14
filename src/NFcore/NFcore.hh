@@ -693,6 +693,14 @@ namespace NFcore
 			 * new selector, comes before the next reaction is selected. */
 			void dropDeferredFiringPropensityUpdates();
 
+			/* Complex topology generation counter: incremented whenever complexes
+			 * merge or split, invalidating cached distinct-complex counts (#156)
+			 * and triggering propensity updates for pure-context per-complex rules
+			 * after distant splits/joins (#116 part 1). */
+			uint64_t getComplexTopologyGeneration() const { return complexTopologyGeneration; }
+			void notifyComplexTopologyChanged() { ++complexTopologyGeneration; }
+			void updateComplexCountDependentReactions();
+
 
 
 
@@ -739,6 +747,7 @@ namespace NFcore
 
 			/* replenishes the system counts of fixed species molecules */
 			void replenishFixedSpecies();
+			bool replenishFixedSpeciesInFiring();
 
 
 			//For moleculeTypes to do a quick lookup and see where a particular reaction
@@ -1141,6 +1150,8 @@ namespace NFcore
 			vector<DeferredCompactPartnerPoolUpdate>
 					deferredCompactPartnerPoolUpdates;
 			unsigned long long deferredMembershipUpdateGeneration = 0;
+			uint64_t complexTopologyGeneration = 1;
+			vector<ReactionClass *> complexCountDependentReactions;
 
 			// To look up connected reactions quickly
 			vector <vector <bool> > connectedReactions;
@@ -2160,6 +2171,13 @@ namespace NFcore
 			bool getCountsPerComplex(unsigned int reactantIndex) const {
 				return (reactantIndex < n_reactants) ? contextCountsPerComplex[reactantIndex] : false;
 			}
+			bool hasContextPerComplexReactant() const {
+				for (unsigned int i = 0; i < n_reactants; ++i) {
+					if (contextCountsPerComplex[i]) return true;
+				}
+				return false;
+			}
+			virtual void markContextReactantsMayShareComplexes() {}
 
 			/* How many of this reaction's matches for reactant `reactantIndex`
 			 * lie in the complex that holds molecule m; see deletesWholeComplex. */

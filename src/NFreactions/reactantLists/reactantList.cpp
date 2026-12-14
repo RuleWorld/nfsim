@@ -7,6 +7,10 @@ ReactantList::ReactantList(unsigned int reactantIndex, TransformationSet *ts,
 		unsigned int init_capacity, System *system)
 {
 	this->anyMultiMoleculeComplex = false;
+	this->mutationGen = 1;
+	this->cachedDistinctComplexCount = -1;
+	this->cachedDistinctComplexMutationGen = 0;
+	this->cachedDistinctComplexTopologyGen = 0;
 
 	this->n_mappingSets = 0;
 	this->capacity = init_capacity;
@@ -121,6 +125,7 @@ MappingSet * ReactantList::pushNextAvailableMappingSet()
 
 	//Increase the number of reactants, and return the activated mappingSet
 	n_mappingSets++;
+	++mutationGen;
 
 
 	//cout<<"pushing onto list."<<endl;
@@ -145,6 +150,7 @@ void ReactantList::popLastMappingSet()
 	unsigned int clone = mappingSets[n_mappingSets-1]->getClonedMapping();
 	mappingSets[n_mappingSets-1]->clear();
 	n_mappingSets--;
+	++mutationGen;
 
 	if(clone!=MappingSet::NO_CLONE) {
 		this->removeMappingSet(clone);
@@ -228,6 +234,7 @@ void ReactantList::removeMappingSet(unsigned int mappingSetId)
 
 	//Remember to remove
 	n_mappingSets--;
+	++mutationGen;
 
 	//Make sure we clear what we don't need
 	unsigned int clone = tempMappingSet->getClonedMapping();

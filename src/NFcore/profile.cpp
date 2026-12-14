@@ -149,6 +149,8 @@ ProfileReactionStats::ProfileReactionStats()
       productCollectionCpuSeconds(0.0), observableRemovalCpuSeconds(0.0),
       observableAdditionCpuSeconds(0.0) {}
 
+std::atomic<int> NFsimProfile::activeReactionCount(0);
+
 NFsimProfile::NFsimProfile()
     : enabled(false), outputPath(), phaseCpuSeconds(), reactionStats(),
       activeReaction(false), activeStats(0), templateCompareDepth(0),
@@ -166,6 +168,13 @@ NFsimProfile::NFsimProfile()
     }
 }
 
+NFsimProfile::~NFsimProfile()
+{
+    if (activeReaction) {
+        activeReactionCount.fetch_sub(1, std::memory_order_relaxed);
+    }
+}
+
 void NFsimProfile::enable(const string &path)
 {
     outputPath = path;
@@ -177,6 +186,9 @@ void NFsimProfile::reset()
 {
     phaseCpuSeconds.clear();
     reactionStats.clear();
+    if (activeReaction) {
+        activeReactionCount.fetch_sub(1, std::memory_order_relaxed);
+    }
     activeReaction = false;
     activeStats = 0;
     templateCompareDepth = 0;
@@ -221,6 +233,9 @@ void NFsimProfile::beginReactionFire(int rxnId, const string &name)
     if (!enabled) return;
     ProfileReactionStats &stats = reactionStats[rxnId];
     setReactionIdentity(stats, rxnId, name);
+    if (!activeReaction) {
+        activeReactionCount.fetch_add(1, std::memory_order_relaxed);
+    }
     activeReaction = true;
     activeStats = &stats;
     connectivityContext = PROFILE_CONNECTIVITY_OTHER;
@@ -250,6 +265,9 @@ void NFsimProfile::recordReactionFire(int rxnId, const string &name,
     stats.fireCpuSeconds += seconds(elapsed);
     if (activeReaction && activeStats == activeStatsForFire)
         recordConnectivityFireSamples(stats);
+    if (activeReaction) {
+        activeReactionCount.fetch_sub(1, std::memory_order_relaxed);
+    }
     activeReaction = false;
     activeStats = 0;
     connectivityContext = PROFILE_CONNECTIVITY_OTHER;

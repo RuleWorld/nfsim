@@ -1626,6 +1626,20 @@ bool TemplateMolecule::checkConnectedMolecules(Molecule *m, ReactantContainer *r
 
 bool TemplateMolecule::compare(Molecule *m, ReactantContainer *rc, MappingSet *ms, bool holdMolClearToEnd, vector<MappingSet*> *symmetricMappingSet)
 {
+	// Fast path when no reaction is being profiled (#177): avoid per-call
+	// System lookup and profiler RAII scopes in the hot recursive matcher.
+#if defined(__GNUC__) || defined(__clang__)
+	if (__builtin_expect(NFsimProfile::hasAnyActiveReaction(), 0)) {
+#else
+	if (NFsimProfile::hasAnyActiveReaction()) {
+#endif
+		return compareProfiled(m, rc, ms, holdMolClearToEnd, symmetricMappingSet);
+	}
+	return compareImpl(m, rc, ms, holdMolClearToEnd, symmetricMappingSet);
+}
+
+bool TemplateMolecule::compareProfiled(Molecule *m, ReactantContainer *rc, MappingSet *ms, bool holdMolClearToEnd, vector<MappingSet*> *symmetricMappingSet)
+{
 	System *profileSystem = 0;
 	if (m != 0 && m->getMoleculeType() != 0)
 		profileSystem = m->getMoleculeType()->getSystem();
@@ -1642,6 +1656,12 @@ bool TemplateMolecule::compare(Molecule *m, ReactantContainer *rc, MappingSet *m
 			if (enabled) system->endProfileTemplateCompare();
 		}
 	} profileCompareScope(profileSystem);
+
+	return compareImpl(m, rc, ms, holdMolClearToEnd, symmetricMappingSet);
+}
+
+bool TemplateMolecule::compareImpl(Molecule *m, ReactantContainer *rc, MappingSet *ms, bool holdMolClearToEnd, vector<MappingSet*> *symmetricMappingSet)
+{
 
 	// Track if we're in a nested disjoint match to prevent counter reset
 	bool head = false;

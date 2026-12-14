@@ -1,0 +1,24 @@
+begin model
+begin parameters
+  kdeg 0.7
+  kp   1000
+  Vc   2
+end parameters
+begin compartments
+  c 3 Vc
+end compartments
+begin molecule types
+  A()
+end molecule types
+begin seed species
+  A()@c 5000
+end seed species
+begin observables
+  Molecules Atot A()
+end observables
+begin reaction rules
+  A()@c -> 0 kdeg
+  0 -> A()@c kp
+end reaction rules
+end model
+writeXML()

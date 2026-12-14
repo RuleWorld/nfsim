@@ -929,21 +929,13 @@ System * NFinput::initializeFromXML(
 		// whether a rule whose rate is zero at load is kept
 		s->setChangeableParameters(changeableParameters);
 
-		//Read the key lists needed for the simulation and make sure they exist...
+		// Read the key lists needed for the simulation and make sure they exist...
 		TiXmlElement *pListOfParameters = pModel->FirstChildElement("ListOfParameters");
 		if(!pListOfParameters) { cout<<"\tNo 'ListOfParameters' tag found.  Quitting."; delete s; return NULL; }
 		TiXmlElement *pListOfFunctions = pModel->FirstChildElement("ListOfFunctions");
 		TiXmlElement *pListOfMoleculeTypes = pListOfParameters->NextSiblingElement("ListOfMoleculeTypes");
 		if(!pListOfMoleculeTypes) { cout<<"\tNo 'ListOfMoleculeTypes' tag found.  Quitting."; delete s; return NULL; }
-		// we need to parse if we have compartments
 		TiXmlElement *pListOfCompartments = pModel->FirstChildElement("ListOfCompartments");
-		if (pListOfCompartments) {
-			if (!initCompartments(pListOfCompartments, s, verbose)) {
-				cout << "\n\nI failed at parsing your Compartments. Quitting." << endl;
-				if (s != NULL) delete s;
-				return NULL;
-			}
-		}
 		TiXmlElement *pListOfSpecies = pListOfMoleculeTypes->NextSiblingElement("ListOfSpecies");
 		if(!pListOfSpecies) { cout<<"\tNo 'ListOfSpecies' tag found.  Quitting."; delete s; return NULL; }
 		TiXmlElement *pListOfReactionRules = pListOfSpecies->NextSiblingElement("ListOfReactionRules");
@@ -952,8 +944,8 @@ System * NFinput::initializeFromXML(
 		if(!pListOfObservables) { cout<<"\tNo 'ListOfObservables' tag found.  Quitting."; delete s; return NULL; }
 
 
-		//Now retrieve the parameters, so they are easy to look up in the future
-		//and save the parameters in a map we call parameter
+		//Now retrieve the parameters first so compartments can resolve
+		//sizeParameter references (#105), and save the parameters in a map.
 		if(!verbose) cout<<"-";
 		else cout<<"\n\tReading parameter list..."<<endl;
 		map<string, double> parameter;
@@ -962,6 +954,15 @@ System * NFinput::initializeFromXML(
 			cout<<"\n\nI failed at parsing your Parameters.  Check standard error for a report."<<endl;
 			if(s!=NULL) delete s;
 			return NULL;
+		}
+
+		// Parse compartments after parameters so sizeParameter resolves (#105).
+		if (pListOfCompartments) {
+			if (!initCompartments(pListOfCompartments, s, verbose)) {
+				cout << "\n\nI failed at parsing your Compartments. Quitting." << endl;
+				if (s != NULL) delete s;
+				return NULL;
+			}
 		}
 
 		if(!verbose) cout<<"-";

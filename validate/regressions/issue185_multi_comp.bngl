@@ -1,0 +1,22 @@
+begin model
+begin parameters
+  ks 2.5
+end parameters
+begin compartments
+  EC 3 4
+  PM 2 2 EC
+  CP 3 3 PM
+end compartments
+begin molecule types
+  C()
+  D()
+end molecule types
+begin observables
+  Molecules Cec C()@EC
+  Molecules Dcp D()@CP
+end observables
+begin reaction rules
+  0 -> C()@EC + D()@CP ks
+end reaction rules
+end model
+writeXML()

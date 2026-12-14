@@ -1,0 +1,15 @@
+begin model
+begin molecule types
+  P() population
+end molecule types
+begin seed species
+  $P() 100
+end seed species
+begin observables
+  Molecules Ptot P()
+end observables
+begin reaction rules
+  P() -> 0 0.05
+end reaction rules
+end model
+writeXML()

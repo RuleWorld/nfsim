@@ -1431,14 +1431,22 @@ namespace NFcore
 			void setUpLocalFunctionListForMolecules();
 
 			//Fixed Species methods
-			void setFixed(bool fixed, int count, Compartment *comp = nullptr) {
-				isFixed_ = fixed;
-				fixedCount_ = count;
-				fixedCompartment_ = comp;
-			}
-			bool isFixed() const { return isFixed_; }
-			int getFixedCount() const { return fixedCount_; }
-			Compartment *getFixedCompartment() const { return fixedCompartment_; }
+			// A fixed ($) species is held as the species it is (free molecules
+			// of this type in its compartment and component states), matching
+			// BioNetGen/bng3 semantics. A type may hold several fixed species.
+			struct FixedSpecies {
+				// State for each component; within an equivalency class the
+				// states are sorted in the class's component order.
+				vector <int> states;
+				int count;
+				Compartment *compartment;
+			};
+			void addFixedSpecies(const vector <int> &states, int count, Compartment *comp = nullptr);
+			bool isFixed() const { return !fixedSpecies_.empty(); }
+			const vector <FixedSpecies> &getFixedSpecies() const { return fixedSpecies_; }
+			// True when mol is alive, unbonded, in f's compartment (if named),
+			// and in f's states (comparing each equivalency class as a multiset).
+			bool isOfFixedSpecies(Molecule *mol, const FixedSpecies &f) const;
 
 		protected:
 
@@ -1465,9 +1473,8 @@ namespace NFcore
 			bool *isIntegerCompState;
 			const bool population_type;
 
-			bool isFixed_;
-			int fixedCount_;
-			Compartment *fixedCompartment_;
+			vector <FixedSpecies> fixedSpecies_;
+			mutable vector <int> fixedClassStates_;  // scratch for isOfFixedSpecies()
 
 			//set of variables to keep track of equivalent (aka symmetric) components
 			int n_eqComp;

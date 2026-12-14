@@ -994,6 +994,91 @@ with tempfile.TemporaryDirectory() as temporary:
     # Exact expectation: ks * t = 2.5 * 20 = 50 (not 200)
     assert abs(cec_mean - 50.0) < 10.0, cec_mean
 
+    # --- Issue #186: Hold fixed ($) species by component states, not by molecule type ---
+    # 1. State change from fixed species + seeded free molecule in another state
+    s186_xml = folder / 'issue186_state_and_seeded.xml'
+    ET.ElementTree(load('issue186_state_and_seeded')).write(s186_xml)
+    c1_vals = []
+    for seed in range(1, 26):
+        out = folder / f'issue186_s1_{seed}.gdat'
+        proc = subprocess.run(
+            [BINARY, '-xml', str(s186_xml), '-sim', '10', '-oSteps', '10',
+             '-seed', str(seed), '-o', str(out)],
+            cwd=temporary, capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        rows = [line.split() for line in out.read_text().splitlines()
+                if line and not line.startswith('#')]
+        for row in rows:
+            c0, c1, _a1 = map(float, row[1:])
+            assert c0 == 100.0, row
+            assert c1 >= 50.0, row
+        c1_vals.append(float(rows[-1][2]))
+    c1_mean = sum(c1_vals) / len(c1_vals)
+    # Exact expectation: 50 + 100 * 0.05 * 10 = 100.0
+    assert abs(c1_mean - 100.0) < 10.0, c1_mean
+
+    # 2. Two fixed species of one type + fixed species not in default state
+    s186_2_xml = folder / 'issue186_two_fixed_and_nondefault.xml'
+    ET.ElementTree(load('issue186_two_fixed_and_nondefault')).write(s186_2_xml)
+    ad_vals = []
+    for seed in range(1, 26):
+        out = folder / f'issue186_s2_{seed}.gdat'
+        proc = subprocess.run(
+            [BINARY, '-xml', str(s186_2_xml), '-sim', '10', '-oSteps', '10',
+             '-seed', str(seed), '-o', str(out)],
+            cwd=temporary, capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        rows = [line.split() for line in out.read_text().splitlines()
+                if line and not line.startswith('#')]
+        for row in rows:
+            c0, c1, d1_free, d0_free, _ad = map(float, row[1:])
+            assert c0 == 100.0, row
+            assert c1 == 50.0, row
+            assert d1_free == 100.0, row
+            assert d0_free == 0.0, row
+        ad_vals.append(float(rows[-1][5]))
+    ad_mean = sum(ad_vals) / len(ad_vals)
+    # Exact expectation: 200 * (1 - exp(-0.001 * 100 * 10)) = 126.42
+    assert abs(ad_mean - 126.42) < 10.0, ad_mean
+
+    # 3. Fixed species with equivalent (symmetric) components
+    s186_sym_xml = folder / 'issue186_symmetric.xml'
+    ET.ElementTree(load('issue186_symmetric')).write(s186_sym_xml)
+    c11_vals = []
+    for seed in range(1, 26):
+        out = folder / f'issue186_sym_{seed}.gdat'
+        proc = subprocess.run(
+            [BINARY, '-xml', str(s186_sym_xml), '-sim', '10', '-oSteps', '10',
+             '-seed', str(seed), '-o', str(out)],
+            cwd=temporary, capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        rows = [line.split() for line in out.read_text().splitlines()
+                if line and not line.startswith('#')]
+        for row in rows:
+            c01, _c11 = map(float, row[1:])
+            assert c01 == 100.0, row
+        c11_vals.append(float(rows[-1][2]))
+    c11_mean = sum(c11_vals) / len(c11_vals)
+    assert c11_mean > 5.0, c11_mean
+
+    # 4. Refuse self-bonded fixed species at load
+    s186_bond_xml = folder / 'issue186_refuse_bonded.xml'
+    ET.ElementTree(load('issue186_refuse_bonded')).write(s186_bond_xml)
+    proc = subprocess.run(
+        [BINARY, '-xml', str(s186_bond_xml), '-sim', '1', '-oSteps', '1', '-seed', '1'],
+        cwd=temporary, capture_output=True, text=True, timeout=30)
+    assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert 'has a bond' in proc.stderr, proc.stderr
+
+    # 5. Refuse population-type fixed species at load
+    s186_pop_xml = folder / 'issue186_refuse_population.xml'
+    ET.ElementTree(load('issue186_refuse_population')).write(s186_pop_xml)
+    proc = subprocess.run(
+        [BINARY, '-xml', str(s186_pop_xml), '-sim', '1', '-oSteps', '1', '-seed', '1'],
+        cwd=temporary, capture_output=True, text=True, timeout=30)
+    assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert 'population molecule type' in proc.stderr, proc.stderr
+
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
       'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '
@@ -1008,4 +1093,4 @@ print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling,
       'deferred fixed-species replenish and addConcentration (#167), compartmental -ss output (#159), '
       'cached distinct-complex DOR context counting (#156), compartment sizeParameter load order (#105), '
       'distant-split per-complex refresh + an2 -connect parity (#116), negative/NaN elementary rate '
-      'constants refused at load and on parameter update (#181), and zero-order synthesis volume conversion (#185).')
+      'constants refused at load and on parameter update (#181), zero-order synthesis volume conversion (#185), and species-level fixed ($) species handling (#186).')

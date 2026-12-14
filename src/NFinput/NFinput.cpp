@@ -1649,6 +1649,7 @@ static bool processSingleSpecies(
 			bool found_population = false;
 			bool found_particle = false;
 			Compartment *fixedCompartment = speciesCompartment;
+			vector <int> fixedStates;
 			bool firstMolecule = true;
 			TiXmlElement *pMol;
 			for ( pMol = pListOfMol->FirstChildElement("Molecule"); pMol != 0; pMol = pMol->NextSiblingElement("Molecule"))
@@ -1831,6 +1832,19 @@ static bool processSingleSpecies(
 				}
 				usedComponentNames.clear();
 
+				// Record exact component states for fixed species (default for any
+				// component not explicitly named on the seed molecule).
+				if (speciesIsFixed) {
+					fixedStates.clear();
+					for (int c = 0; c < mt->getNumOfComponents(); c++) {
+						fixedStates.push_back(mt->getDefaultComponentState(c));
+					}
+					int k = 0;
+					for (snIter = stateName.begin(); snIter != stateName.end(); k++, snIter++) {
+						fixedStates.at(mt->getCompIndexFromName(*snIter)) = (int)stateValue.at(k);
+					}
+				}
+
 
 				//loop to create the actual molecules of this type
 				vector <Molecule *> currentM;
@@ -1958,9 +1972,23 @@ static bool processSingleSpecies(
 				for (TiXmlElement *m = pListOfMol->FirstChildElement("Molecule"); m != nullptr; m = m->NextSiblingElement("Molecule")) {
 					molCount++;
 				}
+				TiXmlElement *pFixedBonds = pListOfMol->NextSiblingElement("ListOfBonds");
+				bool fixedHasBond = pFixedBonds && pFixedBonds->FirstChildElement("Bond");
 				if (molCount > 1) {
 					cerr << "ERROR: Fixed multi-molecule species '" << speciesName
 						 << "' is not supported in NFsim. Only single-molecule fixed species are supported." << endl;
+					return false;
+				} else if (fixedHasBond) {
+					cerr << "ERROR: Fixed species '" << speciesName << "'"
+						 << (pSpec->Attribute("name") ? string(" (") + pSpec->Attribute("name") + ")" : string())
+						 << " has a bond, which is not supported in NFsim."
+						 << " Only single-molecule fixed species with no bonds are supported." << endl;
+					return false;
+				} else if (found_population) {
+					cerr << "ERROR: Fixed species '" << speciesName << "'"
+						 << (pSpec->Attribute("name") ? string(" (") + pSpec->Attribute("name") + ")" : string())
+						 << " is of a population molecule type, which is not supported in NFsim."
+						 << " Only fixed species of particle molecule types are supported." << endl;
 					return false;
 				} else {
 					TiXmlElement *pFirstMol = pListOfMol->FirstChildElement("Molecule");
@@ -1968,9 +1996,9 @@ static bool processSingleSpecies(
 						string moleculeTypeName = pFirstMol->Attribute("name");
 						MoleculeType *mt = s->getMoleculeTypeByName(moleculeTypeName);
 						if (mt != nullptr) {
-							mt->setFixed(true, specCountInteger, fixedCompartment);
+							mt->addFixedSpecies(fixedStates, specCountInteger, fixedCompartment);
 							if (verbose) {
-								cout << "\t\tSpecies '" << moleculeTypeName
+								cout << "\t\tSpecies '" << speciesName << "' of type '" << moleculeTypeName
 									 << "' marked as FIXED with count " << specCountInteger << endl;
 							}
 						}

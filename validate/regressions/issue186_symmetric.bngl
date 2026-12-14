@@ -1,0 +1,17 @@
+begin model
+begin molecule types
+  C(s~0~1,s~0~1)
+end molecule types
+begin seed species
+  $C(s~0,s~1) 100
+end seed species
+begin observables
+  Molecules C01 C(s~0,s~1)
+  Molecules C11 C(s~1,s~1)
+end observables
+begin reaction rules
+  C(s~0,s~1) -> C(s~1,s~1) 0.05
+  C(s~1,s~1) -> C(s~0,s~1) 0.2
+end reaction rules
+end model
+writeXML()

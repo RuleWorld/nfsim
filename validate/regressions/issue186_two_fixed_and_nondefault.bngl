@@ -1,0 +1,26 @@
+begin model
+begin molecule types
+  C(s~0~1)
+  A(c)
+  D(b,s~0~1)
+end molecule types
+begin seed species
+  $C(s~0) 100
+  $C(s~1) 50
+  A(c) 200
+  $D(b,s~1) 100
+end seed species
+begin observables
+  Molecules C0 C(s~0)
+  Molecules C1 C(s~1)
+  Molecules D1_free D(b,s~1)
+  Molecules D0_free D(b,s~0)
+  Molecules AD A(c!1).D(b!1,s~1)
+end observables
+begin reaction rules
+  C(s~0) -> C(s~1) 0.05
+  C(s~1) -> C(s~0) 0.02
+  A(c) + D(b,s~1) -> A(c!1).D(b!1,s~1) 0.001
+end reaction rules
+end model
+writeXML()

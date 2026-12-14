@@ -1220,6 +1220,100 @@ with tempfile.TemporaryDirectory() as temporary:
             if line and not line.startswith('#')]
     assert float(rows[-1][2]) >= 95.0, rows
 
+    # 8: Bimolecular Arrhenius binding rule in a compartment of size V != 1
+    # applies 1/V volume scaling (both initially and after RNF parameter update).
+    comp_arr = load('issue183_rnf')
+    model_el = comp_arr.find('./model')
+    comps_el = ET.Element('ListOfCompartments')
+    ET.SubElement(comps_el, 'Compartment', {'id': 'CP', 'spatialDimensions': '3', 'size': '5'})
+    model_el.insert(1, comps_el)
+    for sp in comp_arr.findall('.//ListOfSpecies/Species'):
+        sp.set('compartment', 'CP')
+        for m in sp.findall('./ListOfMolecules/Molecule'):
+            m.set('compartment', 'CP')
+    for pat in comp_arr.findall('.//ListOfReactionRules//ReactantPattern') + \
+               comp_arr.findall('.//ListOfReactionRules//ProductPattern'):
+        pat.set('compartment', 'CP')
+        for m in pat.findall('./ListOfMolecules/Molecule'):
+            m.set('compartment', 'CP')
+    proc, text, _ = run(comp_arr, folder, 'issue183_comp_vol', extra=('-v',))
+    assert proc.returncode == 0, (proc.returncode, text)
+    m_a = re.search(r"_R1_fwd[^\n]*\ba=([0-9.eE+-]+)", text)
+    assert m_a, text
+    expected_a = 100.0 * 100.0 * math.exp(-(0.5 + 0.3 * 5.0)) / 5.0
+    assert math.isclose(float(m_a.group(1)), expected_a, rel_tol=1e-4), (m_a.group(1), expected_a)
+
+    # 9: Symmetric/equivalent bond-partner component state in an Arrhenius context
+    # fails closed cleanly (exit code 1) instead of exiting inside TemplateMolecule (exit 4).
+    sym_partner_xml = folder / 'issue183_sym_partner.xml'
+    sym_partner_xml.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<sbml xmlns="http://www.sbml.org/sbml/level3" level="3" version="1">\n'
+        '  <model id="sym_partner">\n'
+        '    <ListOfParameters>\n'
+        '      <Parameter id="Ea0" type="Constant" value="0.5"/>\n'
+        '      <Parameter id="phi" type="Constant" value="0.5"/>\n'
+        '      <Parameter id="Gf" type="Constant" value="-1"/>\n'
+        '    </ListOfParameters>\n'
+        '    <ListOfMoleculeTypes>\n'
+        '      <MoleculeType id="A">\n'
+        '        <ListOfComponentTypes>\n'
+        '          <ComponentType id="b"/>\n'
+        '          <ComponentType id="x"><ListOfAllowedStates><AllowedState id="0"/><AllowedState id="1"/></ListOfAllowedStates></ComponentType>\n'
+        '        </ListOfComponentTypes>\n'
+        '      </MoleculeType>\n'
+        '      <MoleculeType id="B">\n'
+        '        <ListOfComponentTypes>\n'
+        '          <ComponentType id="a"/>\n'
+        '          <ComponentType id="s"><ListOfAllowedStates><AllowedState id="0"/><AllowedState id="1"/></ListOfAllowedStates></ComponentType>\n'
+        '          <ComponentType id="s"><ListOfAllowedStates><AllowedState id="0"/><AllowedState id="1"/></ListOfAllowedStates></ComponentType>\n'
+        '        </ListOfComponentTypes>\n'
+        '      </MoleculeType>\n'
+        '    </ListOfMoleculeTypes>\n'
+        '    <ListOfSpecies>\n'
+        '      <Species id="S1" concentration="10" name="A(b!1,x~0).B(a!1,s~1,s~0)">\n'
+        '        <ListOfMolecules>\n'
+        '          <Molecule id="S1_M1" name="A"><ListOfComponents><Component id="S1_M1_C1" name="b" numberOfBonds="1"/><Component id="S1_M1_C2" name="x" state="0" numberOfBonds="0"/></ListOfComponents></Molecule>\n'
+        '          <Molecule id="S1_M2" name="B"><ListOfComponents><Component id="S1_M2_C1" name="a" numberOfBonds="1"/><Component id="S1_M2_C2" name="s" state="1" numberOfBonds="0"/><Component id="S1_M2_C3" name="s" state="0" numberOfBonds="0"/></ListOfComponents></Molecule>\n'
+        '        </ListOfMolecules>\n'
+        '        <ListOfBonds><Bond id="S1_B1" site1="S1_M1_C1" site2="S1_M2_C1"/></ListOfBonds>\n'
+        '      </Species>\n'
+        '    </ListOfSpecies>\n'
+        '    <ListOfEnergyPatterns>\n'
+        '      <EnergyPattern id="EP1" expression="Gf">\n'
+        '        <ListOfMolecules>\n'
+        '          <Molecule id="EP1_M1" name="A"><ListOfComponents><Component id="EP1_M1_C1" name="b" numberOfBonds="1"/><Component id="EP1_M1_C2" name="x" state="1" numberOfBonds="0"/></ListOfComponents></Molecule>\n'
+        '          <Molecule id="EP1_M2" name="B"><ListOfComponents><Component id="EP1_M2_C1" name="a" numberOfBonds="1"/><Component id="EP1_M2_C2" name="s" state="1" numberOfBonds="0"/></ListOfComponents></Molecule>\n'
+        '        </ListOfMolecules>\n'
+        '        <ListOfBonds><Bond id="EP1_B1" site1="EP1_M1_C1" site2="EP1_M2_C1"/></ListOfBonds>\n'
+        '      </EnergyPattern>\n'
+        '    </ListOfEnergyPatterns>\n'
+        '    <ListOfReactionRules>\n'
+        '      <ReactionRule id="RR1" name="R1" symmetry_factor="1">\n'
+        '        <ListOfReactantPatterns>\n'
+        '          <ReactantPattern id="RR1_RP1"><ListOfMolecules><Molecule id="RR1_RP1_M1" name="A"><ListOfComponents><Component id="RR1_RP1_C1" name="x" state="0" numberOfBonds="0"/></ListOfComponents></Molecule></ListOfMolecules></ReactantPattern>\n'
+        '        </ListOfReactantPatterns>\n'
+        '        <ListOfProductPatterns>\n'
+        '          <ProductPattern id="RR1_PP1"><ListOfMolecules><Molecule id="RR1_PP1_M1" name="A"><ListOfComponents><Component id="RR1_PP1_C1" name="x" state="1" numberOfBonds="0"/></ListOfComponents></Molecule></ListOfMolecules></ProductPattern>\n'
+        '        </ListOfProductPatterns>\n'
+        '        <RateLaw id="RR1_RateLaw" type="Arrhenius" totalrate="0">\n'
+        '          <ListOfRateConstants><RateConstant value="phi"/><RateConstant value="Ea0"/></ListOfRateConstants>\n'
+        '        </RateLaw>\n'
+        '        <Map><MapItem sourceID="RR1_RP1_M1" targetID="RR1_PP1_M1"/><MapItem sourceID="RR1_RP1_C1" targetID="RR1_PP1_C1"/></Map>\n'
+        '        <ListOfOperations><StateChange site="RR1_RP1_C1" finalState="1"/></ListOfOperations>\n'
+        '      </ReactionRule>\n'
+        '    </ListOfReactionRules>\n'
+        '    <ListOfObservables><Observable id="O1" name="A1" type="Molecules"><ListOfPatterns><Pattern id="O1_P1"><ListOfMolecules><Molecule id="O1_P1_M1" name="A"><ListOfComponents><Component id="O1_P1_C1" name="x" state="1" numberOfBonds="0"/></ListOfComponents></Molecule></ListOfMolecules></Pattern></ListOfPatterns></Observable></ListOfObservables>\n'
+        '    <ListOfFunctions/>\n'
+        '  </model>\n'
+        '</sbml>\n'
+    )
+    proc = subprocess.run([BINARY, '-xml', str(sym_partner_xml), '-sim', '1', '-oSteps', '1',
+                           '-seed', '1', '-o', str(folder / 'issue183_sym_partner.gdat')],
+                          cwd=temporary, capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 1, (proc.returncode, proc.stdout + proc.stderr)
+    assert 'Could not expand Arrhenius rule' in (proc.stdout + proc.stderr), proc.stdout + proc.stderr
+
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
       'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '

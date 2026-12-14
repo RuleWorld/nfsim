@@ -351,6 +351,9 @@ void TemplateMolecule::addBondExclusion(
 	}
 	if (partnerType != 0) {
 		for (size_t i = 0; i < partnerStates.size(); ++i) {
+			if (partnerType->isEquivalentComponent(partnerStates[i].first)) {
+				printErrorAndExit("Cannot add bond exclusion with symmetric partner component state in addBondExclusion() function.");
+			}
 			int pCompIdx = partnerType->getCompIndexFromName(partnerStates[i].first);
 			int pStateVal = partnerType->getStateValueFromName(pCompIdx, partnerStates[i].second);
 			excl.partnerStates.push_back(make_pair(pCompIdx, pStateVal));

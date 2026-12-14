@@ -255,6 +255,9 @@ bool applyConstraintsToTemplates(
                     }
                     auto &pStates = boundPartnerAppliedStates[siteKey];
                     for (const auto &ps : cc.partnerStates) {
+                        if (partnerMT->isEquivalentComponent(ps.first)) {
+                            return false;
+                        }
                         if (pStates.insert(ps).second) {
                             partnerTM->addComponentConstraint(ps.first, ps.second);
                         }
@@ -268,6 +271,11 @@ bool applyConstraintsToTemplates(
                 } else {
                     MoleculeType *partnerMT = s->getMoleculeTypeByName(cc.partnerType);
                     if (partnerMT == nullptr) return false;
+                    for (const auto &ps : cc.partnerStates) {
+                        if (partnerMT->isEquivalentComponent(ps.first)) {
+                            return false;
+                        }
+                    }
                     Compartment *partnerComp = cc.partnerCompartment.empty()
                         ? nullptr : s->getCompartment(cc.partnerCompartment);
                     if (!cc.partnerCompartment.empty() && partnerComp == nullptr) return false;
@@ -315,6 +323,9 @@ bool applyConstraintsToTemplates(
             }
             auto &pStates = boundPartnerAppliedStates[siteKey];
             for (const auto &ps : rc.partnerStates) {
+                if (partnerMT->isEquivalentComponent(ps.first)) {
+                    return false;
+                }
                 if (pStates.insert(ps).second) {
                     partnerTM->addComponentConstraint(ps.first, ps.second);
                 }
@@ -717,6 +728,69 @@ bool createExpandedBindingReactions(
 
         double rate = rule.rate;
         BasicRxnClass *r = new BasicRxnClass(rule.name, rate, "", ts, s);
+
+        // Apply bimolecular compartment volume scaling (matching NFinput.cpp).
+        if (ts->getNreactants() > 1 && s->getNumCompartments() > 0) {
+            Compartment *c0 = ruleContext.reactantCompartments[0];
+            Compartment *c1 = ruleContext.reactantCompartments[1];
+            const bool hasWildcardCompartment = (c0 == nullptr || c1 == nullptr);
+            if (hasWildcardCompartment && !s->hasStaticUnitSizedCompartments()) {
+                cerr << "Error: Arrhenius reaction " << rule.name
+                     << " has wildcard reactant compartments; NFsim cannot preserve its "
+                     << "volume-dependent rate conversion unless all compartments are static unit size."
+                     << endl;
+                delete r;
+                return false;
+            }
+            if (!hasWildcardCompartment) {
+                vector<Compartment *> surfaceCompartments, volumeCompartments;
+                Compartment *reactantComps[2] = {c0, c1};
+                for (int i = 0; i < 2; ++i) {
+                    if (reactantComps[i]->getSpatialDimensions() == 2) {
+                        surfaceCompartments.push_back(reactantComps[i]);
+                    } else if (reactantComps[i]->getSpatialDimensions() == 3) {
+                        volumeCompartments.push_back(reactantComps[i]);
+                    } else {
+                        cerr << "Error: Arrhenius reaction " << rule.name
+                             << " uses a reactant compartment dimension "
+                             << reactantComps[i]->getSpatialDimensions()
+                             << " unsupported for volume conversion." << endl;
+                        delete r;
+                        return false;
+                    }
+                }
+                vector<Compartment *> convertedCompartments;
+                if (!surfaceCompartments.empty()) {
+                    convertedCompartments.insert(
+                        convertedCompartments.end(),
+                        surfaceCompartments.begin() + 1,
+                        surfaceCompartments.end());
+                    convertedCompartments.insert(
+                        convertedCompartments.end(),
+                        volumeCompartments.begin(),
+                        volumeCompartments.end());
+                } else if (!volumeCompartments.empty()) {
+                    convertedCompartments.insert(
+                        convertedCompartments.end(),
+                        volumeCompartments.begin() + 1,
+                        volumeCompartments.end());
+                }
+                for (size_t i = 0; i < convertedCompartments.size(); ++i) {
+                    double size = convertedCompartments[i]->getSize();
+                    if (s->getNumberPerQuantityUnit() > 0.0) {
+                        size *= s->getNumberPerQuantityUnit();
+                    }
+                    if (!std::isfinite(size) || size <= 0.0) {
+                        cerr << "Error: Arrhenius reaction " << rule.name
+                             << " has a non-positive or non-finite compartment size." << endl;
+                        delete r;
+                        return false;
+                    }
+                }
+                r->setReactantVolumeCompartments(convertedCompartments);
+            }
+        }
+
         attachLiveArrheniusRateExpression(
             r, s, rule.isForward, phi_val, Ea0, ef->getRT(),
             rule.activePatternContributions, ruleContext);

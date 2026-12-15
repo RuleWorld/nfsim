@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3" level="3" version="1">
+  <model id="compartment_mm">
+    <ListOfParameters>
+      <Parameter id="Vcell" type="Constant" value="1000" expr="1000"/>
+      <Parameter id="kcat" type="Constant" value="1" expr="1.0"/>
+      <Parameter id="Km" type="Constant" value="1" expr="1.0"/>
+    </ListOfParameters>
+    <ListOfMoleculeTypes>
+      <MoleculeType id="S"/>
+      <MoleculeType id="E"/>
+      <MoleculeType id="P"/>
+    </ListOfMoleculeTypes>
+    <ListOfCompartments>
+      <compartment id="cell" spatialDimensions="3" size="1000" sizeParameter="Vcell"/>
+    </ListOfCompartments>
+    <ListOfSpecies>
+      <Species id="S1" compartment="cell" concentration="1000" name="@cell::S()">
+        <ListOfMolecules>
+          <Molecule id="S1_M1" name="S" compartment="cell"/>
+        </ListOfMolecules>
+      </Species>
+      <Species id="S2" compartment="cell" concentration="10" name="@cell::E()">
+        <ListOfMolecules>
+          <Molecule id="S2_M1" name="E" compartment="cell"/>
+        </ListOfMolecules>
+      </Species>
+      <Species id="S3" compartment="cell" concentration="0" name="@cell::P()">
+        <ListOfMolecules>
+          <Molecule id="S3_M1" name="P" compartment="cell"/>
+        </ListOfMolecules>
+      </Species>
+    </ListOfSpecies>
+    <ListOfReactionRules>
+      <ReactionRule id="RR1" name="R_mm" symmetry_factor="1">
+        <ListOfReactantPatterns>
+          <ReactantPattern id="RR1_RP1" compartment="cell">
+            <ListOfMolecules>
+              <Molecule id="RR1_RP1_M1" name="S" compartment="cell"/>
+            </ListOfMolecules>
+          </ReactantPattern>
+          <ReactantPattern id="RR1_RP2" compartment="cell">
+            <ListOfMolecules>
+              <Molecule id="RR1_RP2_M1" name="E" compartment="cell"/>
+            </ListOfMolecules>
+          </ReactantPattern>
+        </ListOfReactantPatterns>
+        <ListOfProductPatterns>
+          <ProductPattern id="RR1_PP1" compartment="cell">
+            <ListOfMolecules>
+              <Molecule id="RR1_PP1_M1" name="P" compartment="cell"/>
+            </ListOfMolecules>
+          </ProductPattern>
+          <ProductPattern id="RR1_PP2" compartment="cell">
+            <ListOfMolecules>
+              <Molecule id="RR1_PP2_M1" name="E" compartment="cell"/>
+            </ListOfMolecules>
+          </ProductPattern>
+        </ListOfProductPatterns>
+        <RateLaw id="RR1_RateLaw" type="MM" totalrate="0">
+          <ListOfRateConstants>
+            <RateConstant value="kcat"/>
+            <RateConstant value="Km"/>
+          </ListOfRateConstants>
+        </RateLaw>
+        <Map>
+          <MapItem sourceID="RR1_RP1_M1"/>
+          <MapItem sourceID="RR1_RP2_M1" targetID="RR1_PP2_M1"/>
+        </Map>
+        <ListOfOperations>
+          <Add id="RR1_PP1_M1"/>
+          <Delete id="RR1_RP1" DeleteMolecules="0"/>
+        </ListOfOperations>
+      </ReactionRule>
+    </ListOfReactionRules>
+    <ListOfObservables>
+      <Observable id="O1" name="Pn" type="Molecules" output="1">
+        <ListOfPatterns>
+          <Pattern id="O1_P1" automorphisms="1">
+            <ListOfMolecules>
+              <Molecule id="O1_P1_M1" name="P" compartment="cell"/>
+            </ListOfMolecules>
+          </Pattern>
+        </ListOfPatterns>
+      </Observable>
+      <Observable id="O2" name="Sn" type="Molecules" output="1">
+        <ListOfPatterns>
+          <Pattern id="O2_P1" automorphisms="1">
+            <ListOfMolecules>
+              <Molecule id="O2_P1_M1" name="S" compartment="cell"/>
+            </ListOfMolecules>
+          </Pattern>
+        </ListOfPatterns>
+      </Observable>
+    </ListOfObservables>
+    <ListOfFunctions/>
+  </model>
+</sbml>

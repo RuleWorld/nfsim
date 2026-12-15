@@ -116,6 +116,11 @@ namespace NFcore
 			// counted once per match cannot be thinned to once per complex.
 			virtual bool canThinToOncePerComplex() const { return false; }
 
+			// MM builds its propensity from kcat/Km and applies reactant
+			// compartment conversion through volumeConversionFactor rather than
+			// folding 1/V into baseRate (which carries only symmetry_factor).
+			virtual bool appliesVolumeConversionFactor() const { return true; }
+
 		protected:
 			double Km;
 			double kcat;

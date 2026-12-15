@@ -514,12 +514,12 @@ void ReactionClass::resetBaseRateFromSystemParamter() {
 		}
 		this->update_a();
 	}
-	else if (reactionType != OBS_DEPENDENT_RXN &&
+	else if (!appliesVolumeConversionFactor() &&
 			zeroOrderVolumeScaling && n_reactants == 0) {
 		this->baseRate = zeroOrderUnscaledBaseRate * volumeConversionFactor;
 		this->update_a();
 	}
-	else if (reactionType != OBS_DEPENDENT_RXN && reactantVolumeScaling) {
+	else if (!appliesVolumeConversionFactor() && reactantVolumeScaling) {
 		this->baseRate = reactantUnscaledBaseRate * reactantVolumeConversionFactor;
 		this->update_a();
 	}
@@ -530,7 +530,7 @@ void ReactionClass::applyZeroOrderVolumeScaling(Compartment *productCompartment)
 	zeroOrderCompartment = productCompartment;
 	zeroOrderVolumeScaling = productCompartment != 0;
 	refreshZeroOrderVolumeFactor();
-	if (reactionType != OBS_DEPENDENT_RXN && zeroOrderVolumeScaling) {
+	if (!appliesVolumeConversionFactor() && zeroOrderVolumeScaling) {
 		// Keep the source parameter name attached so later updates can reapply
 		// the current compartment size.
 		zeroOrderUnscaledBaseRate = baseRate;
@@ -566,7 +566,7 @@ void ReactionClass::refreshReactantVolumeFactor() {
 	}
 	if (!std::isfinite(denominator) || denominator <= 0.0) return;
 	reactantVolumeConversionFactor = 1.0 / denominator;
-	if (reactionType == OBS_DEPENDENT_RXN) volumeConversionFactor = reactantVolumeConversionFactor;
+	if (appliesVolumeConversionFactor()) volumeConversionFactor = reactantVolumeConversionFactor;
 	else baseRate = reactantUnscaledBaseRate * reactantVolumeConversionFactor;
 	// The rate is not computed here.  When the model loads, this runs before
 	// the functions a rate law can read are prepared, and every rate is

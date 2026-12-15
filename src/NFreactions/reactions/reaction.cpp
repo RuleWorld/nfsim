@@ -208,9 +208,10 @@ MMRxnClass::MMRxnClass(string name, double kcat, double Km, TransformationSet *t
 MMRxnClass::~MMRxnClass() {};
 
 // kcat and Km are held apart from the base rate, which for this class carries
-// only the symmetry factor (and any volume factor) and has no parameter name,
-// so the base class refresh leaves them as they were read at load. Read them
-// again from their parameters.
+// only the symmetry factor and has no parameter name, so the base class refresh
+// leaves them as they were read at load. Read them again from their parameters
+// (reactant compartment volume conversion lives in volumeConversionFactor and
+// is refreshed by refreshReactantVolumeFactor()).
 void MMRxnClass::resetBaseRateFromSystemParamter() {
 	ReactionClass::resetBaseRateFromSystemParamter();
 	if (!kcatParameterName.empty()) kcat = system->getParameter(kcatParameterName);
@@ -290,13 +291,13 @@ double MMRxnClass::exactRuleMonkey_a()
 	}
 	if (Km == 0.0) {
 		sFree = (S > E) ? (S - E) : 0.0;
-		return kcat * std::min(S, E);
+		return kcat * std::min(S, E) * volumeConversionFactor;
 	}
 	double b = S - Km - E;
 	double q = std::sqrt(b*b + 4.0*Km*S);
 	sFree = (b >= 0.0) ? (0.5 * (b + q)) : ((2.0 * Km * S) / (q - b));
 	if (Km + sFree <= 0.0) return 0.0;
-	return kcat * sFree * E / (Km + sFree);
+	return (kcat * sFree * E / (Km + sFree)) * volumeConversionFactor;
 }
 
 double MMRxnClass::update_a()
@@ -327,6 +328,16 @@ double MMRxnClass::update_a()
 	// symmetry_factor attached to it; see issue #87.)
 	double S = (double)getCorrectedReactantCount(0) * this->baseRate;
 	double E = (double)getCorrectedReactantCount(1);
+	if (S <= 0.0 || E <= 0.0) {
+		sFree = 0.0;
+		a = 0.0;
+		return a;
+	}
+	if (Km == 0.0) {
+		sFree = (S > E) ? (S - E) : 0.0;
+		a = kcat * std::min(S, E) * volumeConversionFactor;
+		return a;
+	}
 	// Free substrate is the non-negative root of sFree^2 - b*sFree - Km*S = 0, b = S-Km-E.
 	// The textbook form 0.5*(b + sqrt(b*b + 4*Km*S)) cancels catastrophically when b < 0,
 	// and rounds to exactly zero once 4*Km*S drops below about 1e-16*b*b, which silently
@@ -336,7 +347,14 @@ double MMRxnClass::update_a()
 	double b = S-Km-E;
 	double q = sqrt(b*b + 4.0*Km*S);
 	sFree = (b>=0.0) ? 0.5*(b+q) : 2.0*Km*S/(q-b);
-	a=kcat*sFree*E/(Km+sFree);
+	if (Km + sFree <= 0.0) {
+		a = 0.0;
+		return a;
+	}
+	// Apply reactant compartment conversion (1 / V for bimolecular MM) to the
+	// finished propensity rather than folding it into baseRate (which scales S
+	// inside the nonlinear saturation law).
+	a = (kcat*sFree*E/(Km+sFree)) * volumeConversionFactor;
 	return a;
 }
 

@@ -1339,6 +1339,7 @@ bool EnergyRxnClass::canUseDirectProductList() const
 		return directProductListSafe;
 
 	bool safe = simpleMembership && system != 0 &&
+			!system->hasSpeciesCompartmentPatterns() &&
 			/* On-the-fly observables need the complete affected complex; with
 			 * -notf they are rebuilt at output time instead. */
 			(!system->getOnTheFlyObservables() ||

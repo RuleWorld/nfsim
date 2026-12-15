@@ -272,6 +272,45 @@ string Molecule::getCompartmentId() const
 	return compartment ? compartment->getId() : "";
 }
 
+// get species-level compartment for cBNGL: a 2D surface if any molecule in
+// this complex is on a 2D surface, otherwise this molecule's 3D compartment.
+Compartment* Molecule::getSpeciesCompartment() const
+{
+	if (compartment != 0 && compartment->getSpatialDimensions() == 2) {
+		return compartment;
+	}
+	bool hasBond = false;
+	for (int i = 0; i < numOfComponents; ++i) {
+		if (bond[i] != 0) {
+			hasBond = true;
+			break;
+		}
+	}
+	if (!hasBond) {
+		return compartment;
+	}
+	Compartment *fallback = compartment;
+	vector<const Molecule *> queue;
+	unordered_set<const Molecule *> visited;
+	queue.push_back(this);
+	visited.insert(this);
+	for (size_t head = 0; head < queue.size(); ++head) {
+		const Molecule *cur = queue[head];
+		Compartment *c = cur->compartment;
+		if (c != 0) {
+			if (c->getSpatialDimensions() == 2) return c;
+			if (fallback == 0) fallback = c;
+		}
+		for (int i = 0; i < cur->numOfComponents; ++i) {
+			Molecule *partner = cur->bond[i];
+			if (partner != 0 && visited.insert(partner).second) {
+				queue.push_back(partner);
+			}
+		}
+	}
+	return fallback;
+}
+
 // increase population by one
 bool Molecule::incrementPopulation()
 {

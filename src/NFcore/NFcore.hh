@@ -494,10 +494,13 @@ namespace NFcore
 			
 			/* Compartment management for cBNGL */
 			Compartment * getCompartment(string id) const;
+			Compartment * getInsideCompartment(Compartment *surface) const;
 			void addCompartment(Compartment* comp);
 			bool hasStaticUnitSizedCompartments() const;
 			int getNumCompartments() const { return compartments.size(); }
 			Compartment * getDefaultCompartment() const;  // For backwards compatibility
+			void setHasSpeciesCompartmentPatterns(bool val) { hasSpeciesCompartmentPatternsFlag = val; }
+			bool hasSpeciesCompartmentPatterns() const { return hasSpeciesCompartmentPatternsFlag; }
 
 			/* Energy-based BNG (eBNGL) support */
 			void setEnergyFunction(EnergyFunction *ef) { energyFunction = ef; }
@@ -1035,6 +1038,7 @@ namespace NFcore
 			bool reactionTrackingEnabled = false; /* tells if reaction tracking is on, for rxnlog argument */
 
 			double numberPerQuantityUnit;  // 0.0 means unset (no conversion)
+			bool hasSpeciesCompartmentPatternsFlag;
 
 		    int globalEventCounter;
 
@@ -1587,6 +1591,7 @@ namespace NFcore
 			
 			/* Compartment accessors for cBNGL */
 			Compartment* getCompartment() const { return compartment; }
+			Compartment* getSpeciesCompartment() const;
 			void setCompartment(Compartment* comp);
 			string getCompartmentId() const;
 

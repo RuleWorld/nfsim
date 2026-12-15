@@ -3004,6 +3004,25 @@ bool NFinput::initReactionRulePermutation(
 						moveConnected = (mcVal == "1" || mcVal == "true" || mcVal == "True");
 					}
 
+					bool flipOrientation = false;
+					if (pChangeCompartment->Attribute("flipOrientation")) {
+						string foVal = pChangeCompartment->Attribute("flipOrientation");
+						flipOrientation = (foVal == "1" || foVal == "true" || foVal == "True");
+					}
+
+					Compartment *sourceComp = NULL;
+					if (pChangeCompartment->Attribute("source")) {
+						string sourceId = pChangeCompartment->Attribute("source");
+						sourceComp = s->getCompartment(sourceId);
+						if (!sourceComp) {
+							cerr << "A specified ChangeCompartment operation in ReactionClass: '" << rxnName << "' refers to\n"
+							     << "unknown source compartment: " << sourceId << ". Quitting." << endl;
+							return false;
+						}
+					}
+
+					bool isSpeciesTransport = (reactantIndexMap.find(id) != reactantIndexMap.end());
+
 					component *c;
 					if ( !lookup(c, id, comps, symMap) ) return false;
 
@@ -3014,7 +3033,8 @@ bool NFinput::initReactionRulePermutation(
 						return false;
 					}
 
-					if ( !ts->addMoveTransform(c->t, comp, moveConnected) ) return false;
+					if ( !ts->addMoveTransform(c->t, comp, moveConnected,
+							isSpeciesTransport, sourceComp, flipOrientation, s) ) return false;
 
 					if (verbose)
 					{
@@ -4562,11 +4582,13 @@ TemplateMolecule *NFinput::readPattern(
 					cerr << "!!!Error. Pattern '" << patternName << "' refers to unknown compartment '" << compartmentId << "' in molecule '" << molUid << "'. Quitting" << endl;
 					return NULL;
 				}
-			} else if (defaultCompartment != NULL) {
-				// Species-level Pattern/@compartment (e.g. `@EC:A()`): an explicit
-				// Molecule/@compartment keeps precedence (molecule wins, as in the
-				// direct AST/compiled lowering); otherwise inherit the default.
-				tempmol->setCompartment(defaultCompartment);
+			}
+			if (defaultCompartment != NULL) {
+				// Species-level Pattern/@compartment (e.g. `@PM:L().R()` or `@PM:L()`):
+				// constrains the complex's species compartment rather than each
+				// individual molecule's compartment (RuleWorld/nfsim#184).
+				tempmol->setSpeciesCompartment(defaultCompartment);
+				s->setHasSpeciesCompartmentPatterns(true);
 			}
 			if(verbose) cout<<"\t\t\t\tIncluding Molecule of type: "<<molName<<" with local id: " << molUid<<endl;
 

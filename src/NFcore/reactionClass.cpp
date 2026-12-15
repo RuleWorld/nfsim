@@ -805,8 +805,14 @@ string ReactionClass::fire(double random_A_number, bool track) {
 					profileElapsedSeconds(directProductStart),
 					static_cast<unsigned long long>(products.size()));
 	} else {
+		int effectiveTraversalLimit = traversalLimit;
+		if ((system->hasSpeciesCompartmentPatterns() ||
+				transformationSet->hasMoveConnectedTransform()) &&
+				effectiveTraversalLimit < 1000000) {
+			effectiveTraversalLimit = 1000000;
+		}
 		this->transformationSet->getListOfProducts(
-				mappingSet, products, traversalLimit, &productComponentSizes,
+				mappingSet, products, effectiveTraversalLimit, &productComponentSizes,
 				&productComponentsTruncated);
 	}
 
@@ -929,7 +935,9 @@ string ReactionClass::fire(double random_A_number, bool track) {
 				if (indirectMembershipDecisions.find(mt) ==
 						indirectMembershipDecisions.end()) {
 					indirectMembershipDecisions.emplace(
-							mt, mt->canSkipIndirectMembership(this));
+							mt,
+							!system->hasSpeciesCompartmentPatterns() &&
+							mt->canSkipIndirectMembership(this));
 				}
 			}
 		}

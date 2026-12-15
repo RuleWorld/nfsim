@@ -92,7 +92,10 @@ with tempfile.TemporaryDirectory() as temporary:
     observable.find('./ListOfMolecules/Molecule').set('compartment', 'CP')
     _, log, data_override = run(override, folder, 'override')
     first = [line.split() for line in data_override.splitlines() if line and not line.startswith('#')][0]
-    assert float(first[3]) == 10, first
+    # Under BioNetGen's species-compartment semantics (#184), Pattern/@compartment="EC"
+    # constrains the complex's species compartment while Molecule/@compartment="CP"
+    # constrains the molecule's compartment, so A@CP (species compartment CP) matches 0.
+    assert float(first[3]) == 0, first
 
     sparse = load('issue107')
     _, log, off = run(sparse, folder, 'sparse_off')
@@ -104,6 +107,76 @@ with tempfile.TemporaryDirectory() as temporary:
         invalid.find('.//' + tag).set('compartment', 'missing')
         _, log, _ = run(invalid, folder, 'unknown_' + tag)
         assert "unknown compartment 'missing'" in log, log
+
+    # --- Issue #184: Membrane-spanning complexes: species-level compartment prefixes,
+    # species transport with orientation flip, and molecule transport topology checks ---
+    # 1. Species-level compartment prefix (@PM:) matches membrane-spanning L@EC.R@PM
+    prefix_xml = folder / 'issue184_prefix.xml'
+    ET.ElementTree(load('issue184_prefix')).write(prefix_xml)
+    lr_end_vals = []
+    for seed in range(1, 26):
+        out = folder / f'issue184_prefix_{seed}.gdat'
+        proc = subprocess.run(
+            [BINARY, '-xml', str(prefix_xml), '-sim', '20', '-oSteps', '20',
+             '-seed', str(seed), '-o', str(out)],
+            cwd=temporary, capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        rows = [line.split() for line in out.read_text().splitlines()
+                if line and not line.startswith('#')]
+        # t = 0: SLRpm=200, MLpm=200, SLec=0, LR=200
+        assert list(map(float, rows[0][1:])) == [200.0, 200.0, 0.0, 200.0], rows[0]
+        # Conservation at every step: SLRpm == MLpm == LR and LR + SLec == 200
+        for row in rows:
+            slrpm, mlpm, slec, lr = map(float, row[1:])
+            assert slrpm == mlpm == lr, row
+            assert lr + slec == 200.0, row
+        lr_end_vals.append(float(rows[-1][4]))
+    lr_end_mean = sum(lr_end_vals) / len(lr_end_vals)
+    # Exact expectation: 200 * exp(-0.2 * 20) = 3.663
+    assert abs(lr_end_mean - 3.663) < 2.0, lr_end_mean
+
+    # 1b. Membrane binding @EC:L(r) + @PM:R(l) <-> @PM:L(r!1).R(l!1)
+    binding_xml = folder / 'issue184_binding.xml'
+    ET.ElementTree(load('issue184_binding')).write(binding_xml)
+    bind_lr_vals = []
+    for seed in range(1, 26):
+        out = folder / f'issue184_binding_{seed}.gdat'
+        proc = subprocess.run(
+            [BINARY, '-xml', str(binding_xml), '-sim', '20', '-oSteps', '20',
+             '-seed', str(seed), '-o', str(out)],
+            cwd=temporary, capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        rows = [line.split() for line in out.read_text().splitlines()
+                if line and not line.startswith('#')]
+        bind_lr_vals.append(float(rows[-1][1]))
+    bind_lr_mean = sum(bind_lr_vals) / len(bind_lr_vals)
+    # BioNetGen network reference: ~72.9 (without fix it stuck at ~168)
+    assert abs(bind_lr_mean - 72.9) < 5.0, bind_lr_mean
+
+    # 2. Species transport (@PM:R() -> @EM:R() moves L@EC -> L@EN) and
+    # molecule transport (Q()@PM -> Q()@EM rejected when bound to K@EC)
+    transport_xml = folder / 'issue184_transport.xml'
+    ET.ElementTree(load('issue184_transport')).write(transport_xml)
+    len_vals = []
+    for seed in range(1, 21):
+        out = folder / f'issue184_transport_{seed}.gdat'
+        proc = subprocess.run(
+            [BINARY, '-xml', str(transport_xml), '-sim', '20', '-oSteps', '20',
+             '-seed', str(seed), '-o', str(out)],
+            cwd=temporary, capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        rows = [line.split() for line in out.read_text().splitlines()
+                if line and not line.startswith('#')]
+        for row in rows:
+            l_en, r_em, k_ec, q_em = map(float, row[1:])
+            assert l_en == r_em, row
+            assert k_ec == 200.0, row
+            assert q_em == 0.0, row
+        len_vals.append(float(rows[-1][1]))
+    len_mean = sum(len_vals) / len(len_vals)
+    # Exact expectation: 200 * (1 - exp(-0.3 * 20)) = 199.50
+    assert abs(len_mean - 199.5) < 2.0, len_mean
+    print('XML regressions passed (#184): membrane-spanning species compartment prefixes and transport.')
 
     # Numeric Arrhenius rates, directionality, expression-valued energies,
     # and RT=1 energy units (RT remains an ordinary XML parameter).

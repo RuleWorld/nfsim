@@ -48,6 +48,7 @@ System::System(string name)
 	allComplexes.setUseComplex( false );
 
 	this->numberPerQuantityUnit = 0.0;
+	this->hasSpeciesCompartmentPatternsFlag = false;
 
 	this->outputGlobalFunctionValues=false;
 	this->globalMoleculeLimit = 100000;
@@ -86,6 +87,7 @@ System::System(string name, bool useComplex)
 	allComplexes.setUseComplex( useComplex );
 
 	this->numberPerQuantityUnit = 0.0;
+	this->hasSpeciesCompartmentPatternsFlag = false;
 
 	this->outputGlobalFunctionValues=false;
 	this->globalMoleculeLimit = 100000;
@@ -123,6 +125,7 @@ System::System(string name, bool useComplex, int globalMoleculeLimit)
 	allComplexes.setUseComplex( useComplex );
 
 	this->numberPerQuantityUnit = 0.0;
+	this->hasSpeciesCompartmentPatternsFlag = false;
 
 	this->globalMoleculeLimit=globalMoleculeLimit;
 	this->outputGlobalFunctionValues=false;
@@ -652,6 +655,21 @@ Compartment * System::getCompartment(string id) const
 	map<string, Compartment*>::const_iterator it = compartments.find(id);
 	if (it != compartments.end()) return it->second;
 	return NULL;
+}
+
+Compartment * System::getInsideCompartment(Compartment *surface) const
+{
+	if (surface == NULL) return NULL;
+	Compartment *inside = NULL;
+	for (map<string, Compartment*>::const_iterator it = compartments.begin();
+			it != compartments.end(); ++it) {
+		Compartment *c = it->second;
+		if (c != NULL && c->getParent() == surface && c->getSpatialDimensions() == 3) {
+			if (inside != NULL) return NULL;
+			inside = c;
+		}
+	}
+	return inside;
 }
 
 bool System::hasStaticUnitSizedCompartments() const {

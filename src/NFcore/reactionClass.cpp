@@ -481,12 +481,20 @@ void ReactionClass::setBaseRate(double newBaseRate,string newBaseRateName) {
 
 void ReactionClass::resetBaseRateFromSystemParamter() {
 
-	if(!this->baseRateParameterName.empty()) {
-		double parameterRate = system->getParameter(this->baseRateParameterName);
-		if (parameterRate < 0) {
-			cerr << "Error: reaction '" << name << "' rate constant parameter '"
-				 << this->baseRateParameterName << "' cannot be negative (value: "
-				 << parameterRate << "). Quitting." << endl;
+	if(this->baseRateExpression || !this->baseRateParameterName.empty()) {
+		double parameterRate = this->baseRateExpression
+			? this->baseRateExpression()
+			: system->getParameter(this->baseRateParameterName);
+		if (!std::isfinite(parameterRate) || parameterRate < 0) {
+			cerr << "Error: reaction '" << name << "' rate constant";
+			if (!this->baseRateParameterName.empty()) {
+				cerr << " parameter '" << this->baseRateParameterName << "'";
+			}
+			if (parameterRate < 0) {
+				cerr << " cannot be negative (value: " << parameterRate << "). Quitting." << endl;
+			} else {
+				cerr << " must be finite (value: " << parameterRate << "). Quitting." << endl;
+			}
 			exit(1);
 		}
 		if ( transformationSet->usingSymmetryFactor() ) {

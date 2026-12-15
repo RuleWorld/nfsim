@@ -329,6 +329,68 @@ void TemplateMolecule::addComponentExclusion(const string& cName, int stateValue
 	compIsAlwaysMapped[compIndex]=true;
 }
 
+void TemplateMolecule::addBondExclusion(
+		const string& cName, MoleculeType *partnerType,
+		const string& partnerCompName,
+		const vector<pair<string, string> >& partnerStates,
+		Compartment *partnerCompartment) {
+	if(moleculeType->isEquivalentComponent(cName)) {
+		printErrorAndExit("Cannot add bond exclusion of a symmetric component with addBondExclusion() function.");
+	}
+	BondExclusion excl;
+	excl.compIndex = moleculeType->getCompIndexFromName(cName);
+	excl.partnerType = partnerType;
+	excl.partnerCompIndex = -1;
+	excl.partnerEqClass = -1;
+	excl.partnerCompartment = partnerCompartment;
+	if (partnerType != 0 && !partnerCompName.empty()) {
+		if (partnerType->isEquivalentComponent(partnerCompName)) {
+			excl.partnerEqClass = partnerType->getEquivalencyClassNumber(partnerCompName);
+		} else {
+			excl.partnerCompIndex = partnerType->getCompIndexFromName(partnerCompName);
+		}
+	}
+	if (partnerType != 0) {
+		for (size_t i = 0; i < partnerStates.size(); ++i) {
+			if (partnerType->isEquivalentComponent(partnerStates[i].first)) {
+				printErrorAndExit("Cannot add bond exclusion with symmetric partner component state in addBondExclusion() function.");
+			}
+			int pCompIdx = partnerType->getCompIndexFromName(partnerStates[i].first);
+			int pStateVal = partnerType->getStateValueFromName(pCompIdx, partnerStates[i].second);
+			excl.partnerStates.push_back(make_pair(pCompIdx, pStateVal));
+		}
+	}
+	bondExclusions.push_back(excl);
+	compIsAlwaysMapped[excl.compIndex] = true;
+}
+
+bool TemplateMolecule::matchesBondExclusions(Molecule *m) const {
+	for (size_t i = 0; i < bondExclusions.size(); ++i) {
+		const BondExclusion &excl = bondExclusions[i];
+		if (!m->isBindingSiteBonded(excl.compIndex)) continue;
+		Molecule *partner = m->getBondedMolecule(excl.compIndex);
+		if (partner == 0) continue;
+		if (excl.partnerType != 0 && partner->getMoleculeType() != excl.partnerType) continue;
+		if (excl.partnerCompartment != 0 && partner->getCompartment() != excl.partnerCompartment) continue;
+		int bondedSiteIdx = m->getBondedMoleculeBindingSiteIndex(excl.compIndex);
+		if (excl.partnerCompIndex >= 0 && bondedSiteIdx != excl.partnerCompIndex) continue;
+		if (excl.partnerEqClass >= 0) {
+			if (!partner->getMoleculeType()->isEquivalentComponent(bondedSiteIdx) ||
+					partner->getMoleculeType()->getEquivalenceClassNumber(bondedSiteIdx) != excl.partnerEqClass)
+				continue;
+		}
+		bool allStatesMatch = true;
+		for (size_t j = 0; j < excl.partnerStates.size(); ++j) {
+			if (partner->getComponentState(excl.partnerStates[j].first) != excl.partnerStates[j].second) {
+				allStatesMatch = false;
+				break;
+			}
+		}
+		if (allStatesMatch) return false;
+	}
+	return true;
+}
+
 void TemplateMolecule::clearConnectedTo()
 {
 	delete [] connectedTo;
@@ -1124,6 +1186,9 @@ bool TemplateMolecule::checkBasicComponents(Molecule *m) {
 		if(!m->isBindingSiteBonded(occupiedComps[c])) {
 			return false;
 		}
+	}
+	if (!bondExclusions.empty() && !matchesBondExclusions(m)) {
+		return false;
 	}
 
 	return true;
@@ -2005,10 +2070,12 @@ bool TemplateMolecule::sharesSpecifiedComponentWith(TemplateMolecule *tm) {
 	// connected to every compatible template.
 	bool thisSpecified = n_emptyComps > 0 || n_occupiedComps > 0
 			|| n_bonds > 0 || n_compStateConstraint > 0
-			|| n_compStateExclusion > 0 || n_symComps > 0;
+			|| n_compStateExclusion > 0 || n_symComps > 0
+			|| !bondExclusions.empty();
 	bool otherSpecified = tm->n_emptyComps > 0 || tm->n_occupiedComps > 0
 			|| tm->n_bonds > 0 || tm->n_compStateConstraint > 0
-			|| tm->n_compStateExclusion > 0 || tm->n_symComps > 0;
+			|| tm->n_compStateExclusion > 0 || tm->n_symComps > 0
+			|| !tm->bondExclusions.empty();
 	if (!thisSpecified || !otherSpecified) return true;
 
 	// Symmetric sites expand to whole equivalency classes; resolving exact
@@ -2029,6 +2096,8 @@ bool TemplateMolecule::sharesSpecifiedComponentWith(TemplateMolecule *tm) {
 		if (tm->isMoleculeTypeAndComponentPresent(moleculeType, compStateConstraint_Comp[i])) return true;
 	for (int i=0; i<n_compStateExclusion; i++)
 		if (tm->isMoleculeTypeAndComponentPresent(moleculeType, compStateExclusion_Comp[i])) return true;
+	for (size_t i=0; i<bondExclusions.size(); i++)
+		if (tm->isMoleculeTypeAndComponentPresent(moleculeType, bondExclusions[i].compIndex)) return true;
 	return false;
 }
 
@@ -2323,6 +2392,7 @@ bool TemplateMolecule::checkSymmetry(TemplateMolecule *tm1, TemplateMolecule *tm
 	if(tm1->n_occupiedComps != tm2->n_occupiedComps) return false;
 	if(tm1->n_symComps != tm2->n_symComps) return false;
 	if(tm1->n_bonds != tm2->n_bonds) return false;
+	if(tm1->bondExclusions.size() != tm2->bondExclusions.size()) return false;
 
 
 	// now make sure that for each of those basic states, we can map every single one correctly
@@ -2335,6 +2405,17 @@ bool TemplateMolecule::checkSymmetry(TemplateMolecule *tm1, TemplateMolecule *tm
 	if (!checkMapping(tm2->n_compStateExclusion, [&](int i, int j) {
 		return tm1->compStateExclusion_Comp[i] == tm2->compStateExclusion_Comp[j] &&
 		       tm1->compStateExclusion_Exclusion[i] == tm2->compStateExclusion_Exclusion[j];
+	})) return false;
+
+	if (!checkMapping(static_cast<int>(tm2->bondExclusions.size()), [&](int i, int j) {
+		const BondExclusion &a = tm1->bondExclusions[static_cast<size_t>(i)];
+		const BondExclusion &b = tm2->bondExclusions[static_cast<size_t>(j)];
+		return a.compIndex == b.compIndex &&
+		       a.partnerType == b.partnerType &&
+		       a.partnerCompIndex == b.partnerCompIndex &&
+		       a.partnerEqClass == b.partnerEqClass &&
+		       a.partnerCompartment == b.partnerCompartment &&
+		       a.partnerStates == b.partnerStates;
 	})) return false;
 
 	////////////////////////////////////////////////////////////////////////
@@ -2482,6 +2563,9 @@ bool TemplateMolecule::isMoleculeTypeAndComponentPresent(MoleculeType * mt, int 
 	}
 	for(int i=0; i<n_compStateExclusion; i++) {
 		if (this->compStateExclusion_Comp[i] == cIndex) return true;
+	}
+	for(size_t i=0; i<bondExclusions.size(); i++) {
+		if (this->bondExclusions[i].compIndex == cIndex) return true;
 	}
 	for(int c=0; c<n_symComps; c++) {
 		int *molEqComp; int n_molEqComp=0;

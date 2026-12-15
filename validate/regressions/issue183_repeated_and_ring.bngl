@@ -1,0 +1,46 @@
+begin model
+begin parameters
+  Ea0 0.2
+  phi 0.35
+  G_bond -2
+  G_ctx -1
+end parameters
+begin molecule types
+  L(r,r)
+  R(l)
+  AR(x,c)
+  BR(y,d)
+  CR(a,b)
+  P(x,c,c)
+  Q(y)
+  CP(a)
+end molecule types
+begin seed species
+  L(r!1,r!2).R(l!1).R(l!2) 1000
+  AR(x!1,c!2).BR(y!1,d!3).CR(a!2,b!3) 1000
+  AR(x!1,c).BR(y!1,d) 1000
+  P(x!1,c,c).Q(y!1) 1000
+  P(x!1,c!2,c).Q(y!1).CP(a!2) 1000
+  P(x!1,c!2,c!3).Q(y!1).CP(a!2).CP(a!3) 1000
+end seed species
+begin energy patterns
+  L(r!1).R(l!1) G_bond
+  AR(x!1).BR(y!1) G_bond
+  P(x!1).Q(y!1) G_bond
+  P(x!1,c!2).Q(y!1).CP(a!2) G_ctx
+end energy patterns
+begin observables
+  Species LRR   L(r!1,r!2).R(l!1).R(l!2)
+  Species Ring  AR(x!1,c!2).BR(y!1,d!3).CR(a!2,b!3)
+  Species Chain AR(x!1,c).BR(y!1,d)
+  Species PQ0   P(x!1,c,c).Q(y!1)
+  Species PQ1   P(x!1,c!2,c).Q(y!1).CP(a!2)
+  Species PQ2   P(x!1,c!2,c!3).Q(y!1).CP(a!2).CP(a!3)
+end observables
+begin reaction rules
+  RepCenter: L(r!1).R(l!1) -> L(r) + R(l) Arrhenius(phi,Ea0)
+  RingOpen:  AR(x!1).BR(y!1) -> AR(x).BR(y) Arrhenius(phi,Ea0)
+  RepCtx:    P(x!1).Q(y!1) -> P(x) + Q(y) Arrhenius(phi,Ea0)
+end reaction rules
+end model
+writeXML()

@@ -78,6 +78,10 @@ namespace NFcore
 		void addComponentConstraint(const string& cName, int stateValue);
 		void addComponentExclusion(const string& cName, const string& stateName);
 		void addComponentExclusion(const string& cName, int stateValue);
+		void addBondExclusion(const string& cName, MoleculeType *partnerType,
+				const string& partnerCompName,
+				const vector<pair<string, string> >& partnerStates = vector<pair<string, string> >(),
+				Compartment *partnerCompartment = 0);
 		void addBond(string thisBsiteName,TemplateMolecule *t2, string bSiteName2);
 
 		/* Methods for adding a disjoint component to a template pattern
@@ -206,6 +210,7 @@ namespace NFcore
 
 		// Helper functions for comparing a template molecule to a regular molecule
 		bool checkBasicComponents(Molecule *m);
+		bool matchesBondExclusions(Molecule *m) const;
 		bool checkBonds(Molecule *m, ReactantContainer *rc, MappingSet *ms, bool holdMolClearToEnd);
 		bool checkSymmetricComponents(Molecule *m, ReactantContainer *rc, MappingSet *ms, bool holdMolClearToEnd, vector<MappingSet*> *symmetricMappingSet);
 		bool isSymBondCandidate(Molecule *m, int c, int site);
@@ -247,6 +252,17 @@ namespace NFcore
 		int n_compStateExclusion;
 		int *compStateExclusion_Comp;
 		int *compStateExclusion_Exclusion;
+
+		// Bond exclusions: site must NOT be bonded to a matching partner
+		struct BondExclusion {
+			int compIndex;
+			MoleculeType *partnerType;
+			int partnerCompIndex;
+			int partnerEqClass;
+			vector<pair<int, int> > partnerStates;
+			Compartment *partnerCompartment;
+		};
+		vector<BondExclusion> bondExclusions;
 
 		// The set of connections that a particular site is connected to
 		int n_bonds;

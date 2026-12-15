@@ -716,11 +716,14 @@ EnergyRxnClass::EnergyRxnClass(
 			compactReactantListInitialCapacity(transformationSet, dorReactantIndex), 1,
 			false),
 	conditionalTerms(context.conditionalTerms),
+	basePatternIndices(context.basePatternIndices),
+	requiresPartnerCheck(false),
 	componentMaskFastPath(true),
 	baseEnergy(context.baseEnergy),
 	phi(phi),
 	RT(RT),
 	isForward(isForward),
+	staticEa0(0.0),
 	simpleMembership(false),
 	compactFactorizedPropensity(false),
 	compactForwardPartnerPropensity(false),
@@ -766,6 +769,25 @@ EnergyRxnClass::EnergyRxnClass(
 		}
 		conditionComponentIndices.push_back(
 			weightedType->getCompIndexFromName(condition.compName));
+		MoleculeType *expectedPartnerMT = 0;
+		int expectedPartnerCompIdx = -1;
+		int expectedPartnerEqClass = -1;
+		if (!condition.partnerType.empty() && system != 0) {
+			expectedPartnerMT = system->getMoleculeTypeByName(condition.partnerType);
+			if (expectedPartnerMT != 0 && !condition.partnerComp.empty()) {
+				if (expectedPartnerMT->isEquivalentComponent(condition.partnerComp)) {
+					expectedPartnerEqClass =
+						expectedPartnerMT->getEquivalencyClassNumber(condition.partnerComp);
+				} else {
+					expectedPartnerCompIdx =
+						expectedPartnerMT->getCompIndexFromName(condition.partnerComp);
+				}
+			}
+			if (expectedPartnerMT != 0) requiresPartnerCheck = true;
+		}
+		conditionPartnerTypes.push_back(expectedPartnerMT);
+		conditionPartnerCompIndices.push_back(expectedPartnerCompIdx);
+		conditionPartnerEqClasses.push_back(expectedPartnerEqClass);
 	}
 	for (unsigned int ti=0; ti<conditionalTerms.size(); ti++) {
 		std::uint64_t componentMask = 0;
@@ -880,10 +902,14 @@ EnergyRxnClass::EnergyRxnClass(
 				compactReactantListInitialCapacity(transformationSet,
 						dorReactantIndex));
 	}
-	/* Most generated promoter rules have one conditional energy term.  Its
-	 * occupancy test still changes per refresh, but the two Arrhenius factors
-	 * do not.  Cache those factors so the hot membership path only performs the
-	 * mask test; multi-term contexts retain the general evaluator below. */
+	rebuildFactorCache();
+}
+
+void EnergyRxnClass::rebuildFactorCache()
+{
+	singleConditionalTermFastPath = false;
+	multiConditionalTermFastPath = false;
+	conditionalRateFactors.clear();
 	if (componentMaskFastPath && conditionalTerms.size() == 1) {
 		double energyCoefficient = isForward ? phi : (phi - 1.0);
 		baseEnergyRateFactor =
@@ -894,10 +920,6 @@ EnergyRxnClass::EnergyRxnClass(
 		singleConditionalTermFastPath = true;
 	} else if (componentMaskFastPath && conditionalTerms.size() > 1 &&
 			conditionalTerms.size() <= 8) {
-		/* A small number of independent energy terms has only a small number of
-		 * possible summed energies.  Cache those exact sums once per reaction;
-		 * the hot path then performs the same mask tests but no exponential.  Cap
-		 * the table to keep memory bounded for unusually large contexts. */
 		double energyCoefficient = isForward ? phi : (phi - 1.0);
 		unsigned int combinationCount =
 				1u << static_cast<unsigned int>(conditionalTerms.size());
@@ -914,6 +936,118 @@ EnergyRxnClass::EnergyRxnClass(
 		}
 		multiConditionalTermFastPath = true;
 	}
+}
+
+void EnergyRxnClass::setLiveEnergyExpressions(
+		std::function<double()> phiExprFn,
+		std::function<double()> ea0ExprFn,
+		double ea0Val)
+{
+	phiExpression = std::move(phiExprFn);
+	ea0Expression = std::move(ea0ExprFn);
+	staticEa0 = ea0Val;
+}
+
+void EnergyRxnClass::resetBaseRateFromSystemParamter()
+{
+	bool changed = false;
+	if (phiExpression) {
+		const double newPhi = phiExpression();
+		if (!std::isfinite(newPhi)) {
+			cerr << "Error: Arrhenius reaction '" << name
+			     << "' phi parameter is not finite. Quitting." << endl;
+			exit(1);
+		}
+		phi = newPhi;
+		changed = true;
+	}
+	if (ea0Expression) {
+		const double newEa0 = ea0Expression();
+		if (!std::isfinite(newEa0)) {
+			cerr << "Error: Arrhenius reaction '" << name
+			     << "' Ea0 parameter is not finite. Quitting." << endl;
+			exit(1);
+		}
+		double updatedBaseRate = std::exp(-newEa0 / RT);
+		if (!std::isfinite(updatedBaseRate) || updatedBaseRate < 0.0) {
+			cerr << "Error: Arrhenius reaction '" << name
+			     << "' activation rate is not finite and non-negative. Quitting." << endl;
+			exit(1);
+		}
+		if (!this->totalRateFlag) {
+			if (transformationSet->usingSymmetryFactor()) {
+				updatedBaseRate *= transformationSet->getSymmetryFactor();
+			} else if (isDimerStyle) {
+				updatedBaseRate *= 0.5;
+			}
+		}
+		updatedBaseRate *= reactantVolumeConversionFactor;
+		if (reactantVolumeScaling) {
+			reactantUnscaledBaseRate = updatedBaseRate / reactantVolumeConversionFactor;
+		}
+		this->baseRate = updatedBaseRate;
+		changed = true;
+	}
+	EnergyFunction *ef = (system != 0) ? system->getEnergyFunction() : 0;
+	if (ef != 0) {
+		if (!basePatternIndices.empty()) {
+			double newBaseG = 0.0;
+			for (int pi : basePatternIndices) {
+				if (pi >= 0 && pi < ef->getNumPatterns()) {
+					newBaseG += ef->getPattern(pi).energyValue;
+				}
+			}
+			baseEnergy = newBaseG;
+			changed = true;
+		}
+		for (auto &term : conditionalTerms) {
+			if (term.sourcePatternIndex >= 0 &&
+					term.sourcePatternIndex < ef->getNumPatterns()) {
+				term.energyValue = ef->getPattern(term.sourcePatternIndex).energyValue;
+				changed = true;
+			}
+		}
+	}
+	if (changed) {
+		rebuildFactorCache();
+		for (int i = 0; i < reactantTree->size(); ++i) {
+			MappingSet *ms = reactantTree->getMappingSetByIndex(static_cast<unsigned int>(i));
+			if (ms == 0) continue;
+			reactantTree->updateValue(ms->getId(), evaluateLocalFunctions(ms));
+		}
+		if (compactFactorizedPropensity) {
+			refreshCompactRateFactor();
+		}
+		update_a();
+	} else {
+		ReactionClass::resetBaseRateFromSystemParamter();
+	}
+}
+
+bool EnergyRxnClass::conditionMatchesMolecule(
+		Molecule *weightedMolecule, unsigned int ci) const
+{
+	const int compIdx = conditionComponentIndices[ci];
+	if (!weightedMolecule->isBindingSiteBonded(compIdx)) return false;
+	if (ci < conditionPartnerTypes.size() && conditionPartnerTypes[ci] != 0) {
+		Molecule *partner = weightedMolecule->getBondedMolecule(compIdx);
+		if (partner == 0 || partner->getMoleculeType() != conditionPartnerTypes[ci])
+			return false;
+		const int bondedSiteIdx =
+			weightedMolecule->getBondedMoleculeBindingSiteIndex(compIdx);
+		if (ci < conditionPartnerCompIndices.size() &&
+				conditionPartnerCompIndices[ci] >= 0 &&
+				bondedSiteIdx != conditionPartnerCompIndices[ci])
+			return false;
+		if (ci < conditionPartnerEqClasses.size() &&
+				conditionPartnerEqClasses[ci] >= 0) {
+			if (!partner->getMoleculeType()->isEquivalentComponent(bondedSiteIdx) ||
+					partner->getMoleculeType()->getEquivalenceClassNumber(bondedSiteIdx) !=
+						conditionPartnerEqClasses[ci])
+				return false;
+		}
+	}
+	return true;
 }
 
 EnergyRxnClass::~EnergyRxnClass()
@@ -954,14 +1088,6 @@ double EnergyRxnClass::getCompactPartnerPoolCoefficient() const
 	if (compactForwardPartnerPropensity)
 		return baseRate * compactRateFactor;
 	return 0.0;
-}
-
-double EnergyRxnClass::get_a() const
-{
-	if (compactForwardPartnerPropensity && partnerPool != 0)
-		return getCompactPartnerPoolCoefficient() *
-				static_cast<double>(partnerPool->size());
-	return a;
 }
 
 double EnergyRxnClass::update_a_for_compact_partner_pool(int poolSize)
@@ -1411,10 +1537,19 @@ double EnergyRxnClass::evaluateLocalFunctions(MappingSet *ms)
 	}
 
 	Molecule *weightedMolecule = ms->get(0)->getMolecule();
+	auto termPartnersMatch = [&](unsigned int ti) -> bool {
+		if (!requiresPartnerCheck) return true;
+		const std::uint64_t mask = conditionalTerms[ti].conditionMask;
+		for (unsigned int ci = 0; ci < conditionComponentIndices.size(); ++ci) {
+			if ((mask & (std::uint64_t(1) << ci)) == 0) continue;
+			if (!conditionMatchesMolecule(weightedMolecule, ci)) return false;
+		}
+		return true;
+	};
 	if (singleConditionalTermFastPath) {
 		std::uint64_t boundMask = weightedMolecule->getBoundComponentMask();
-		return (boundMask & conditionalComponentMasks[0]) ==
-				conditionalComponentMasks[0]
+		return ((boundMask & conditionalComponentMasks[0]) ==
+				conditionalComponentMasks[0] && termPartnersMatch(0))
 			? conditionedEnergyRateFactor : baseEnergyRateFactor;
 	}
 	if (multiConditionalTermFastPath) {
@@ -1422,14 +1557,14 @@ double EnergyRxnClass::evaluateLocalFunctions(MappingSet *ms)
 		unsigned int activeTerms = 0;
 		for (unsigned int ti = 0; ti < conditionalTerms.size(); ++ti) {
 			std::uint64_t requiredMask = conditionalComponentMasks[ti];
-			if ((boundMask & requiredMask) == requiredMask)
+			if ((boundMask & requiredMask) == requiredMask && termPartnersMatch(ti))
 				activeTerms |= (1u << ti);
 		}
 		return conditionalRateFactors[activeTerms];
 	}
 
 	double deltaG = baseEnergy;
-	if (componentMaskFastPath) {
+	if (componentMaskFastPath && !requiresPartnerCheck) {
 		std::uint64_t boundMask = weightedMolecule->getBoundComponentMask();
 		for (unsigned int ti=0; ti<conditionalTerms.size(); ti++) {
 			std::uint64_t requiredMask = conditionalComponentMasks[ti];
@@ -1439,7 +1574,7 @@ double EnergyRxnClass::evaluateLocalFunctions(MappingSet *ms)
 	} else {
 		std::uint64_t conditionMask = 0;
 		for (unsigned int ci=0; ci<conditionComponentIndices.size(); ci++) {
-			if (weightedMolecule->isBindingSiteBonded(conditionComponentIndices[ci]))
+			if (conditionMatchesMolecule(weightedMolecule, ci))
 				conditionMask |= (std::uint64_t(1) << ci);
 		}
 		for (const auto &term : conditionalTerms) {
@@ -1471,7 +1606,7 @@ void EnergyRxnClass::pickMappingSets(double random_A_number) const
 
 	double rateFactorMultiplier = baseRate * static_cast<double>(partnerCount);
 	if (random_A_number < 0)
-		random_A_number = system->getRNG().random(this->a);
+		random_A_number = system->getRNG().random(rateFactorMultiplier * compactRateFactor);
 	reactantTree->pickReactantFromValue(
 			mappingSet[DORreactantIndex], random_A_number,
 			rateFactorMultiplier);

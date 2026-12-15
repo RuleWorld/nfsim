@@ -18,8 +18,8 @@
  *                           used for expansion analysis
  *   2. EnergyFunction     — holds all energy patterns + parameters,
  *                           drives the expansion
- *   3. ExpandedRule       — output of the legacy expansion: a conventional
- *                           rule with a pre-computed rate constant
+ *   3. ExpandedRuleInfo   — output of the materialized expansion: a
+ *                           conventional rule with exact Arrhenius rate
  *   4. EnergyBindingContext — compact context terms for incremental binding
  *                             and unbinding evaluation
  *
@@ -33,8 +33,11 @@
 #include <vector>
 #include <map>
 #include <set>
+#include <tuple>
+#include <utility>
 #include <cstdint>
 #include <cmath>
+#include <functional>
 
 namespace NFcore {
 
@@ -50,15 +53,16 @@ namespace NFcore {
     struct EpMolecule {
         std::string typeName;     // e.g. "S"
         std::string xmlId;        // molecule id within the pattern XML
+        std::string compartment;  // optional compartment constraint, e.g. "PM"
 
         // Components mentioned in this molecule within the pattern.
-        // Key: component name (e.g. "A"), Value: bond partner xmlId or "" if unbound requirement
-        // A component listed here with a bond means the pattern REQUIRES that bond.
         struct CompInfo {
-            std::string name;           // component name, e.g. "A"
-            std::string bondPartnerId;  // xmlId of partner comp, or "" if free/wildcard
-            bool        isBound;        // true if pattern requires this comp bound
-            std::string stateConstraint;// internal state constraint, or "" if none
+            std::string name;              // component name, e.g. "A"
+            std::string bondPartnerId;     // xmlId of partner mol, or "" if free/wildcard
+            bool        isBound = false;   // true if pattern requires this comp bound
+            std::string stateConstraint;   // internal state constraint, or "" if none
+            bool        isWildcardBound = false; // true if pattern specifies !+ wildcard bond
+            bool        isUnbound = false;       // true if pattern explicitly requires unbound site
         };
         std::vector<CompInfo> components;
     };
@@ -71,6 +75,7 @@ namespace NFcore {
     struct EnergyPatternInfo {
         std::string id;           // pattern id from XML
         double      energyValue;  // Gibbs free energy of formation
+        std::string speciesCompartment; // optional species-prefix compartment
         std::vector<EpMolecule> molecules;
 
         // Bond pairs within this pattern: (mol_idx_1, comp_idx_1, mol_idx_2, comp_idx_2)
@@ -78,6 +83,9 @@ namespace NFcore {
             int mol1, comp1, mol2, comp2;
         };
         std::vector<Bond> bonds;
+
+        // Optional live parameter evaluator for RNF set/update refresh
+        std::function<double(const std::map<std::string, double>&)> energyEvaluator;
     };
 
     /*
@@ -89,18 +97,26 @@ namespace NFcore {
      * is: "S.B must be bound to B.s".
      */
     struct ContextCondition {
-        std::string molType;      // molecule type name (e.g. "S")
-        int         reactantIdx;  // which reactant (0 or 1) this is on
-        std::string compName;     // component name (e.g. "B")
+        enum class Kind { Bond, State, Unbound, Compartment };
+
+        std::string molType;         // molecule type name (e.g. "S")
+        int         reactantIdx = 0; // which reactant (0 or 1) this is on
+        std::string compName;        // concrete component name (e.g. "B" or "c1")
+        bool        isCenterSite = false; // true if condition is on the reaction-center site itself
         // The partner type and site, if the condition requires a specific bond
-        std::string partnerType;  // e.g. "B"
-        std::string partnerComp;  // e.g. "s"
+        std::string partnerType;     // e.g. "B" (empty for wildcard !+)
+        std::string partnerComp;     // e.g. "s"
         // Which energy pattern(s) this condition gates
         std::vector<int> gatedPatternIndices;
+        Kind        kind = Kind::Bond;
+        std::string stateValue;      // for Kind::State: required state; for Kind::Compartment: required compartment
+        std::vector<std::pair<std::string, std::string> > partnerStates; // for Kind::Bond: partner (comp, state)
+        std::string partnerCompartment; // for Kind::Bond: optional partner compartment constraint
     };
 
     /*
-     * Output of the expansion: one conventional rule with a fixed rate.
+     * Output of the expansion: one conventional rule with a fixed rate
+     * (and active pattern contributions for live RNF parameter refresh).
      */
     struct ExpandedRuleInfo {
         std::string name;
@@ -109,13 +125,23 @@ namespace NFcore {
         bool        isForward;  // true = binding, false = unbinding (for reversible rules)
 
         // Context constraints to add to reactant templates.
-        // Key: (reactantIdx, compName), Value: true=must be bound, false=must be empty
         struct ContextConstraint {
-            int         reactantIdx;
+            int         reactantIdx = 0;
             std::string compName;
-            bool        mustBeBound;
+            bool        mustBeBound = false;
+            bool        isCenterSite = false;
+            ContextCondition::Kind kind = ContextCondition::Kind::Bond;
+            std::string stateValue;
+            std::string partnerType;
+            std::string partnerComp;
+            std::vector<std::pair<std::string, std::string> > partnerStates;
+            std::string partnerCompartment;
         };
         std::vector<ContextConstraint> constraints;
+
+        // Signed pattern contributions (patternIndex, +1.0 / -1.0) active in this variant,
+        // used to recompute deltaG live under RNF set/update.
+        std::vector<std::pair<int, double> > activePatternContributions;
     };
 
     /*
@@ -128,12 +154,14 @@ namespace NFcore {
     struct EnergyPatternTerm {
         double energyValue;
         std::uint64_t conditionMask;
+        int sourcePatternIndex = -1;
     };
 
     struct EnergyBindingContext {
         double baseEnergy;
         std::vector<ContextCondition> conditions;
         std::vector<EnergyPatternTerm> conditionalTerms;
+        std::vector<int> basePatternIndices;
     };
 
     /*
@@ -149,6 +177,7 @@ namespace NFcore {
         double getRT()  const { return RT; }
 
         void addEnergyPattern(const EnergyPatternInfo &ep);
+        void updateEnergiesFromSystem(const System *s);
         int  getNumPatterns() const { return (int)patterns.size(); }
         const EnergyPatternInfo& getPattern(int i) const { return patterns[i]; }
 
@@ -160,7 +189,11 @@ namespace NFcore {
         bool getBindingContext(
             const std::string &molType1, const std::string &bindSite1,
             const std::string &molType2, const std::string &bindSite2,
-            EnergyBindingContext &context
+            EnergyBindingContext &context,
+            const MoleculeType *mt1 = nullptr,
+            const std::string &runtimeSite1 = "",
+            const MoleculeType *mt2 = nullptr,
+            const std::string &runtimeSite2 = ""
         ) const;
 
         /*
@@ -172,21 +205,17 @@ namespace NFcore {
          *
          * Returns the set of expanded rules (forward + reverse) with
          * pre-computed Arrhenius rate constants.
-         *
-         * @param rxnName       Base name for the rule
-         * @param Ea0           Activation energy parameter
-         * @param molType1      Name of first reactant molecule type
-         * @param bindSite1     Binding site on first reactant
-         * @param molType2      Name of second reactant molecule type
-         * @param bindSite2     Binding site on second reactant
-         * @return              Vector of expanded rules
          */
         std::vector<ExpandedRuleInfo> expandBindingRule(
             const std::string &rxnName,
             double Ea0,
             double phi,
             const std::string &molType1, const std::string &bindSite1,
-            const std::string &molType2, const std::string &bindSite2
+            const std::string &molType2, const std::string &bindSite2,
+            const MoleculeType *mt1 = nullptr,
+            const std::string &runtimeSite1 = "",
+            const MoleculeType *mt2 = nullptr,
+            const std::string &runtimeSite2 = ""
         ) const;
 
         /*
@@ -198,54 +227,40 @@ namespace NFcore {
             double Ea0,
             double phi,
             const std::string &molType, const std::string &comp,
-            const std::string &stateFrom, const std::string &stateTo
+            const std::string &stateFrom, const std::string &stateTo,
+            const MoleculeType *mt = nullptr,
+            const std::string &runtimeComp = ""
         ) const;
 
     private:
+        using BindingPatternKey =
+            std::tuple<std::string, std::string, std::string, std::string>;
+        using StatePatternKey = std::pair<std::string, std::string>;
+
         double phi;   // Default distribution parameter (typically 0.5)
         double RT;    // Gas constant × Temperature
 
         std::vector<EnergyPatternInfo> patterns;
+        std::map<BindingPatternKey, std::vector<int> > bindingPatternIndex;
+        std::map<StatePatternKey, std::vector<int> > siteBondPatternIndex;
+        std::map<StatePatternKey, std::vector<int> > statePatternIndex;
 
-        /*
-         * Find energy patterns that overlap with a binding reaction center.
-         * Returns indices into the patterns vector.
-         */
         void findRelevantPatternsForBinding(
             const std::string &molType1, const std::string &bindSite1,
             const std::string &molType2, const std::string &bindSite2,
             std::vector<int> &relevant
         ) const;
 
-        /*
-         * Find energy patterns that overlap with a state-change reaction center.
-         */
         void findRelevantPatternsForStateChange(
             const std::string &molType, const std::string &comp,
             std::vector<int> &relevant
         ) const;
 
-        /*
-         * Extract context conditions from a set of relevant energy patterns.
-         * These are the additional component states that need to be resolved
-         * to determine which patterns contribute to ΔG.
-         */
-        std::vector<ContextCondition> extractContextConditions(
-            const std::vector<int> &relevantPatternIndices,
-            const std::string &molType1, const std::string &site1,
-            const std::string &molType2, const std::string &site2
-        ) const;
-
-        /*
-         * Compute Arrhenius rate constant.
-         *   k_fwd = exp(-(Ea0 + phi * deltaG) / RT)
-         *   k_rev = exp(-(Ea0 + (phi - 1) * deltaG) / RT)
-         */
-        double computeForwardRate(double Ea0, double deltaG, double phi) const {
-            return std::exp(-(Ea0 + phi * deltaG) / RT);
+        double computeForwardRate(double Ea0, double deltaG, double phiVal) const {
+            return std::exp(-(Ea0 + phiVal * deltaG) / RT);
         }
-        double computeReverseRate(double Ea0, double deltaG, double phi) const {
-            return std::exp(-(Ea0 + (phi - 1.0) * deltaG) / RT);
+        double computeReverseRate(double Ea0, double deltaG, double phiVal) const {
+            return std::exp(-(Ea0 + (phiVal - 1.0) * deltaG) / RT);
         }
     };
 

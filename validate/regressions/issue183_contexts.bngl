@@ -1,0 +1,68 @@
+begin model
+begin parameters
+  Ea0 0.2
+  phi 0.35
+  G_bond -2
+  G_ctx -1
+end parameters
+begin molecule types
+  A1(b,s~0~1)
+  B1(a)
+  A2(b,c)
+  B2(a)
+  C2(a)
+  A3(b)
+  B3(a,s~0~1)
+  A4(b,c)
+  B4(a)
+  C4(a)
+  D4(a)
+  A5(b,c)
+  B5(a)
+  C5(a)
+  D5(a)
+end molecule types
+begin seed species
+  A1(b!1,s~1).B1(a!1) 1000
+  A1(b!1,s~0).B1(a!1) 1000
+  A2(b!1,c!2).B2(a!1).C2(a!2) 1000
+  A2(b!1,c).B2(a!1) 1000
+  A3(b!1).B3(a!1,s~1) 1000
+  A3(b!1).B3(a!1,s~0) 1000
+  A4(b!1,c!2).B4(a!1).D4(a!2) 1000
+  A4(b!1,c!2).B4(a!1).C4(a!2) 1000
+  B5(a!1).A5(b!1,c!2).D5(a!2) 1000
+  B5(a!1).A5(b!1,c!2).C5(a!2) 1000
+end seed species
+begin energy patterns
+  A1(b!1).B1(a!1) G_bond
+  A2(b!1).B2(a!1) G_bond
+  A2(b!1,c).B2(a!1) G_ctx
+  A3(b!1).B3(a!1) G_bond
+  A3(b!1).B3(a!1,s~1) G_ctx
+  A4(b!1).B4(a!1) G_bond
+  A4(b!1,c!2).B4(a!1).C4(a!2) G_ctx
+  A5(b!1).B5(a!1) G_bond
+  A5(b!1,c!2).B5(a!1).C5(a!2) G_ctx
+end energy patterns
+begin observables
+  Molecules AB1_s1 A1(b!1,s~1).B1(a!1)
+  Molecules AB1_s0 A1(b!1,s~0).B1(a!1)
+  Species   A2B2C2 A2(b!1,c!2).B2(a!1).C2(a!2)
+  Species   A2B2   A2(b!1,c).B2(a!1)
+  Molecules A3B3_s1 A3(b!1).B3(a!1,s~1)
+  Molecules A3B3_s0 A3(b!1).B3(a!1,s~0)
+  Molecules A4B4D4 A4(b!1,c!2).B4(a!1).D4(a!2)
+  Molecules A4B4C4 A4(b!1,c!2).B4(a!1).C4(a!2)
+  Molecules A5B5D5 A5(b!1,c!2).B5(a!1).D5(a!2)
+  Molecules A5B5C5 A5(b!1,c!2).B5(a!1).C5(a!2)
+end observables
+begin reaction rules
+  RuleCtx:      A1(b!1,s~1).B1(a!1) -> A1(b,s~1) + B1(a) Arrhenius(phi,Ea0)
+  FreeCtx:      A2(b!1).B2(a!1) -> A2(b) + B2(a) Arrhenius(phi,Ea0)
+  StateCtx:     A3(b!1).B3(a!1) -> A3(b) + B3(a) Arrhenius(phi,Ea0)
+  PartnerR0:    A4(b!1).B4(a!1) -> A4(b) + B4(a) Arrhenius(phi,Ea0)
+  PartnerR1:    B5(a!1).A5(b!1) -> B5(a) + A5(b) Arrhenius(phi,Ea0)
+end reaction rules
+end model
+writeXML()

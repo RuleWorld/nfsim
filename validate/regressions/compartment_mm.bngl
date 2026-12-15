@@ -1,0 +1,37 @@
+# Regression fixture for compartmental Michaelis-Menten volume scaling
+# (default NFsim and -rm RuleMonkey mode; see RuleWorld/BNG3#1116).
+#
+# Bimolecular MM(kcat, Km) in a compartment of volume Vcell must scale the
+# finished propensity by 1 / Vcell rather than folding 1 / Vcell into baseRate
+# (which scales the substrate count S inside the nonlinear saturation law).
+begin model
+begin parameters
+  Vcell 1000
+  kcat 1.0
+  Km 1.0
+end parameters
+begin compartments
+  cell 3 Vcell
+end compartments
+begin molecule types
+  S()
+  E()
+  P()
+end molecule types
+begin seed species
+  @cell:S() 1000
+  @cell:E() 10
+  @cell:P() 0
+end seed species
+begin observables
+  Molecules Pn P()@cell
+  Molecules Sn S()@cell
+end observables
+begin reaction rules
+  R_mm: @cell:S() + @cell:E() -> @cell:P() + @cell:E() MM(kcat, Km)
+end reaction rules
+end model
+
+begin actions
+  writeXML()
+end actions

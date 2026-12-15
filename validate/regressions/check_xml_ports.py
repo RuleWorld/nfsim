@@ -1387,6 +1387,72 @@ with tempfile.TemporaryDirectory() as temporary:
     assert proc.returncode == 1, (proc.returncode, proc.stdout + proc.stderr)
     assert 'Could not expand Arrhenius rule' in (proc.stdout + proc.stderr), proc.stdout + proc.stderr
 
+    # Compartmental Michaelis-Menten volume scaling (default NFsim and -rm RuleMonkey mode;
+    # RuleWorld/BNG3#1116): 1/Vcell must scale the finished MM propensity rather than being
+    # folded into baseRate (which scales S inside the nonlinear saturation formula).
+    def _mm_propensity(kcat_v, km_v, s_v, e_v, vol_v):
+        if km_v == 0.0:
+            return kcat_v * min(s_v, e_v) / vol_v
+        b_v = s_v - km_v - e_v
+        q_v = math.sqrt(b_v * b_v + 4.0 * km_v * s_v)
+        sf_v = 0.5 * (b_v + q_v) if b_v >= 0.0 else (2.0 * km_v * s_v) / (q_v - b_v)
+        return (kcat_v * sf_v * e_v / (km_v + sf_v)) / vol_v
+
+    comp_mm = load('compartment_mm')
+    expected_mm_a = _mm_propensity(1.0, 1.0, 1000.0, 10.0, 1000.0)
+    for mode_name, extra_flags in (('default', ('-v',)), ('rm', ('-rm', '-v'))):
+        proc, text, _ = run(comp_mm, folder, 'comp_mm_' + mode_name, extra=extra_flags)
+        assert proc.returncode == 0, (mode_name, proc.returncode, text)
+        m_a = re.search(r"ReactionClass:\s+R_mm\b[^\n]*\ba=([0-9.eE+-]+)", text)
+        assert m_a, (mode_name, text)
+        assert math.isclose(float(m_a.group(1)), expected_mm_a, rel_tol=1e-4), (
+            mode_name, m_a.group(1), expected_mm_a
+        )
+
+    # Km == 0 singularity in a compartment must scale kcat * min(S, E) by 1 / Vcell
+    # without NaN (default) or folding 1 / Vcell into S (-rm).
+    comp_mm_km0 = load('compartment_mm')
+    for p in comp_mm_km0.findall('.//ListOfParameters/Parameter'):
+        if p.attrib.get('id') == 'Km':
+            p.set('value', '0')
+            p.set('expr', '0')
+    expected_km0_a = _mm_propensity(1.0, 0.0, 1000.0, 10.0, 1000.0)
+    for mode_name, extra_flags in (('default', ('-v',)), ('rm', ('-rm', '-v'))):
+        proc, text, _ = run(comp_mm_km0, folder, 'comp_mm_km0_' + mode_name, extra=extra_flags)
+        assert proc.returncode == 0, (mode_name, proc.returncode, text)
+        m_a = re.search(r"ReactionClass:\s+R_mm\b[^\n]*\ba=([0-9.eE+-]+)", text)
+        assert m_a, (mode_name, text)
+        assert math.isclose(float(m_a.group(1)), expected_km0_a, rel_tol=1e-4), (
+            mode_name, m_a.group(1), expected_km0_a
+        )
+
+    # Live RNF volume update must rescale MM's volumeConversionFactor (1 / Vcell) in both modes.
+    rnf_mm_xml = folder / 'comp_mm_rnf.xml'
+    ET.ElementTree(load('compartment_mm')).write(rnf_mm_xml)
+    rnf_mm_script = folder / 'comp_mm_rnf.rnf'
+    rnf_mm_script.write_text(
+        f'-xml {rnf_mm_xml}\n'
+        f'-o {folder / "comp_mm_rnf.gdat"}\n'
+        '-seed 7\n'
+        'begin\n'
+        '  set Vcell 100\n'
+        '  update\n'
+        '  print rxns\n'
+        '  sim 0.01 1\n'
+        'end\n'
+    )
+    expected_updated_a = _mm_propensity(1.0, 1.0, 1000.0, 10.0, 100.0)
+    for mode_name, extra_flags in (('default', ()), ('rm', ('-rm',))):
+        proc = subprocess.run([BINARY, '-rnf', str(rnf_mm_script), *extra_flags],
+                              cwd=temporary, capture_output=True, text=True, timeout=30)
+        text = proc.stdout + proc.stderr
+        assert proc.returncode == 0, (mode_name, proc.returncode, text)
+        m_a = re.search(r"ReactionClass:\s+R_mm\b[^\n]*\ba=([0-9.eE+-]+)", text)
+        assert m_a, (mode_name, text)
+        assert math.isclose(float(m_a.group(1)), expected_updated_a, rel_tol=1e-4), (
+            mode_name, m_a.group(1), expected_updated_a
+        )
+
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
       'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '
@@ -1402,5 +1468,6 @@ print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling,
       'cached distinct-complex DOR context counting (#156), compartment sizeParameter load order (#105), '
       'distant-split per-complex refresh + an2 -connect parity (#116), negative/NaN elementary rate '
       'constants refused at load and on parameter update (#181), zero-order synthesis volume conversion (#185), '
-      'species-level fixed ($) species handling (#186), and Arrhenius rule/energy-pattern contexts, repeated sites, '
-      'ring opening, cooperativity equilibrium, and live RNF parameter updates (#183).')
+      'species-level fixed ($) species handling (#186), Arrhenius rule/energy-pattern contexts, repeated sites, '
+      'ring opening, cooperativity equilibrium, and live RNF parameter updates (#183), and compartmental '
+      'Michaelis-Menten volume scaling in default and -rm modes (RuleWorld/BNG3#1116).')

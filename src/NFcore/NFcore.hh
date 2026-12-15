@@ -2220,6 +2220,12 @@ namespace NFcore
 			 * the reactant's count; a Michaelis-Menten law is not. */
 			virtual bool canThinToOncePerComplex() const { return true; }
 
+			/* Whether update_a() multiplies volumeConversionFactor directly rather
+			 * than folding reactant compartment conversion into baseRate. */
+			virtual bool appliesVolumeConversionFactor() const {
+				return reactionType == OBS_DEPENDENT_RXN;
+			}
+
 
 			void setRxnId(int rxnId) { this->rxnId = rxnId; };
 			int getRxnId() const { return rxnId; };

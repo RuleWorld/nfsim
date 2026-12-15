@@ -6,6 +6,9 @@
        src="https://scan.coverity.com/projects/15734/badge.svg"/>
 </a>
 
+> [!NOTE]
+> **Maintenance mode (bug fixes only):** Active feature development has moved to [BioNetGen 3 (`RuleWorld/BNG3`)](https://github.com/RuleWorld/BNG3). This repository accepts **bug reports and bug-fix pull requests only**; please submit feature requests and new development proposals in [RuleWorld/BNG3](https://github.com/RuleWorld/BNG3/issues).
+
 ## Overview
 
 NFsim is a free, open-source, biochemical reaction simulator designed to handle

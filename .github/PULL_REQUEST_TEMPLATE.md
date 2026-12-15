@@ -1,7 +1,7 @@
 ## Summary
 
-- **Issue(s) addressed:** Fixes #
-- **Scope:** One issue / one subsystem per PR (keep `src/` diffs focused so they can be reviewed line-by-line).
+- **Bug issue addressed:** Fixes #
+- **Scope:** Bug fix only, one issue / one subsystem per PR (new feature development belongs in [RuleWorld/BNG3](https://github.com/RuleWorld/BNG3); keep `src/` diffs focused so they can be reviewed line-by-line).
 
 ## Root Cause & Fix
 
@@ -9,6 +9,7 @@
 
 ## Verification Checklist
 
+- [ ] This PR is strictly a bug fix (or test/maintenance fix) against existing NFsim functionality.
 - [ ] Added or updated regression tests that **fail on `master`** and pass with this PR.
 - [ ] All built-in C++ unit tests pass (`-test templateMolecule`, `system`, `mappingSet`, `reactionClass`, `energyPattern`, `reactantTree`, etc.).
 - [ ] `python validate/regressions/check_xml_ports.py build/NFsim` passes.

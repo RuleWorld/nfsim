@@ -72,6 +72,8 @@ namespace NFcore
 
 		protected:
 			virtual void pickMappingSets(double randNumber) const;
+			bool hasValidTotalRateMatch() const;
+			void pickValidTotalRateMappingSets() const;
 			// AS-6/22
 			bool connectivityFlag;
 			bool ruleMonkeyFastHomodimer;

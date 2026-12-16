@@ -1,0 +1,21 @@
+begin model
+begin molecule types
+  A(x,y)
+  B(x,y)
+  C(b)
+end molecule types
+begin seed species
+  A(x!1,y!2).B(x!1,y!2) 90
+  A(x!1,y).B(x!1,y) 10
+  C(b) 2
+end seed species
+begin observables
+  Species FreeA A(x,y)
+  Molecules FreeC C(b)
+end observables
+begin reaction rules
+  A(x!1).B(x!1) -> A(x) + B(x) 5 TotalRate
+  C(b) + C(b) -> C(b!1).C(b!1) 1 TotalRate
+end reaction rules
+end model
+writeXML()

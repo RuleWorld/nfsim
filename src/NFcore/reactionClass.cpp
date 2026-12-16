@@ -707,6 +707,10 @@ string ReactionClass::fire(double random_A_number, bool track) {
 	// This has to come before checkMolecularity, which reads the complex of each
 	// reactant's first mapped molecule when complex bookkeeping is on.
 	for (unsigned int k=0; k<n_reactants; k++) {
+		if (mappingSet[k] == 0) {
+			++(System::NULL_EVENT_COUNTER);
+			return string("");
+		}
 		Mapping *picked = mappingSet[k]->get(0);
 		if (picked == 0 || picked->getMolecule() == 0) {
 			++(System::NULL_EVENT_COUNTER);

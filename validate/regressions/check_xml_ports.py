@@ -1453,6 +1453,26 @@ with tempfile.TemporaryDirectory() as temporary:
             mode_name, m_a.group(1), expected_updated_a
         )
 
+    # A local function that reads a system observable (G1) and a local one
+    # (B_obs(x)) must refresh every molecule carrying its value when G1
+    # changes, including those whose complex holds no B (#195). BNG2 ODE gives
+    # A1_free(2) = 31.33 for both the species- and the molecule-tagged rule;
+    # refreshing only complexes that contain a B froze the free A's at their
+    # t=0 rate (A1_free ~ 0.8).
+    for fixture in ('issue195', 'issue195_molecule'):
+        a1_free = final_mean(load(fixture), folder, fixture, 'A1_free', seeds=60)
+        assert 29.0 < a1_free < 33.5, (fixture, a1_free)
+    # Two molecules of a disconnected reactant pattern must map to two distinct
+    # molecules (#194). X(r~u).A(p~u).A(q~u) needs two A's in the complex; the
+    # seed complex X.S.A holds one, so the rule must never fire (BNG2 finds no
+    # reaction). The nested connected-to match used to clear the claims of the
+    # whole complex, so the second A template took the A the first one held.
+    disjoint = load('issue194')
+    for seed in range(5):
+        _, log, data = run(disjoint, folder, 'issue194_{0}'.format(seed), extra=('-cb',), seed=123 + seed)
+        rows = [line.split() for line in data.splitlines() if line and not line.startswith('#')]
+        assert rows, log
+        assert all(float(row[1]) == 0 for row in rows), (seed, rows)
     # An Arrhenius rule is expanded into energy-specific reactions, each with
     # its own TransformationSet; the rule's exclude_reactants and {MatchOnce}
     # must be carried onto all of them (#196).
@@ -1500,4 +1520,6 @@ print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling,
       'species-level fixed ($) species handling (#186), Arrhenius rule/energy-pattern contexts, repeated sites, '
       'ring opening, cooperativity equilibrium, and live RNF parameter updates (#183), and compartmental '
       'Michaelis-Menten volume scaling in default and -rm modes (RuleWorld/BNG3#1116).')
+print('XML regressions passed (#195): local functions reading a system observable refresh complexes without the local observable molecules.')
+print('XML regressions passed (#194): two molecules of a disconnected reactant pattern map to two distinct molecules.')
 print('XML regressions passed (#196): Arrhenius expansion keeps exclude_reactants and {MatchOnce}.')

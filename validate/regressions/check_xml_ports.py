@@ -1542,6 +1542,23 @@ with tempfile.TemporaryDirectory() as temporary:
         assert float(last_row[header.index('A_pair')]) == 60.0, (mode_name, last_row)
         assert float(last_row[header.index('AB')]) == 20.0, (mode_name, last_row)
         assert float(last_row[header.index('A_pair_once')]) == 10.0, (mode_name, last_row)
+    # A composite function calling one-argument local functions (including
+    # identifier-prefix pairs g/g2) must resolve nested CompositeFunction calls
+    # and run without aborting (#200).  With Btot(x)=0 on free A(s~0),
+    # f_sum(x) = g(x) + g2(x) = 1 + 2 = 3, so at t=0.5 (first output step of
+    # -sim 2 -oSteps 4), A1(0.5) = 100*(1 - exp(-1.5)) = 77.7.
+    nested_local = load('issue200')
+    a1_vals = []
+    for s_idx in range(40):
+        proc, log, data = run(nested_local, folder, f'issue200_{s_idx}',
+                              extra=('-cb',), seed=1 + s_idx)
+        assert proc.returncode == 0, log
+        header = next(line.lstrip('# ').split() for line in data.splitlines() if line.startswith('#'))
+        rows = [line.split() for line in data.splitlines() if line and not line.startswith('#')]
+        assert len(rows) >= 2, rows
+        a1_vals.append(float(rows[1][header.index('A1')]))
+    a1_mean = sum(a1_vals) / len(a1_vals)
+    assert 73.0 < a1_mean < 82.0, a1_mean
 
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
@@ -1568,3 +1585,4 @@ print('XML regressions passed (#198): Species count conditions count every match
 print('XML regressions passed (#202): Arrhenius rate laws without energy patterns.')
 print('XML regressions passed (#201): moving a population molecule moves one copy.')
 print('XML regressions passed (#197): disconnected Molecules observables count every embedding.')
+print('XML regressions passed (#200): nested composite local function calls resolve cleanly.')

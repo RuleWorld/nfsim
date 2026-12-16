@@ -1453,6 +1453,83 @@ with tempfile.TemporaryDirectory() as temporary:
             mode_name, m_a.group(1), expected_updated_a
         )
 
+    # A local function that reads a system observable (G1) and a local one
+    # (B_obs(x)) must refresh every molecule carrying its value when G1
+    # changes, including those whose complex holds no B (#195). BNG2 ODE gives
+    # A1_free(2) = 31.33 for both the species- and the molecule-tagged rule;
+    # refreshing only complexes that contain a B froze the free A's at their
+    # t=0 rate (A1_free ~ 0.8).
+    for fixture in ('issue195', 'issue195_molecule'):
+        a1_free = final_mean(load(fixture), folder, fixture, 'A1_free', seeds=60)
+        assert 29.0 < a1_free < 33.5, (fixture, a1_free)
+    # Two molecules of a disconnected reactant pattern must map to two distinct
+    # molecules (#194). X(r~u).A(p~u).A(q~u) needs two A's in the complex; the
+    # seed complex X.S.A holds one, so the rule must never fire (BNG2 finds no
+    # reaction). The nested connected-to match used to clear the claims of the
+    # whole complex, so the second A template took the A the first one held.
+    disjoint = load('issue194')
+    for seed in range(5):
+        _, log, data = run(disjoint, folder, 'issue194_{0}'.format(seed), extra=('-cb',), seed=123 + seed)
+        rows = [line.split() for line in data.splitlines() if line and not line.startswith('#')]
+        assert rows, log
+        assert all(float(row[1]) == 0 for row in rows), (seed, rows)
+    # An Arrhenius rule is expanded into energy-specific reactions, each with
+    # its own TransformationSet; the rule's exclude_reactants and {MatchOnce}
+    # must be carried onto all of them (#196).
+    arr_exclude = load('issue196_exclude')
+    for seed in range(3):
+        _, log, data = run(arr_exclude, folder, 'issue196_exclude_{0}'.format(seed), extra=('-cb',), seed=123 + seed)
+        header = next(line.lstrip('# ').split() for line in data.splitlines() if line.startswith('#'))
+        rows = [line.split() for line in data.splitlines() if line and not line.startswith('#')]
+        assert rows, log
+        # A(t~1) is excluded from binding (BNG2 ODE: AB1 = 0); A(t~0) binds.
+        assert all(float(row[header.index('AB1')]) == 0 for row in rows), (seed, rows)
+        assert float(rows[-1][header.index('AB0')]) > 90, (seed, rows)
+    arr_matchonce_xml = folder / 'issue196_matchonce.xml'
+    ET.ElementTree(load('issue196_matchonce')).write(arr_matchonce_xml)
+    ap_values = []
+    for seed in range(60):
+        out = folder / 'issue196_matchonce_{0}.gdat'.format(seed)
+        proc = subprocess.run([BINARY, '-xml', str(arr_matchonce_xml), '-o', str(out), '-sim', '0.3',
+                               '-oSteps', '1', '-seed', str(123 + seed), '-cb'],
+                              capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        lines = [line for line in out.read_text().splitlines() if line.strip()]
+        header = lines[0].lstrip('# ').split()
+        ap_values.append(float(lines[-1].split()[header.index('AP')]))
+    ap_mean = sum(ap_values) / len(ap_values)
+    # BNG2 ODE: AP(0.3) = 47.9 with {MatchOnce}; dropping it gives 78.0.
+    assert 41.0 < ap_mean < 55.0, ap_mean
+    # A Species pattern with a count condition counts every way of matching
+    # equivalent sites (#198). BNG2: 7 complexes have A(b!+) twice (one per
+    # bound site), 10 have it once; C()==2 has no equivalent sites.
+    _, log, data = run(load('issue198'), folder, 'issue198', extra=('-cb',))
+    header = next(line.lstrip('# ').split() for line in data.splitlines() if line.startswith('#'))
+    rows = [line.split() for line in data.splitlines() if line and not line.startswith('#')]
+    assert rows, log
+    for row in rows:
+        values = {name: float(row[header.index(name)]) for name in ('Q2', 'Q1', 'P2', 'C2')}
+        assert values == {'Q2': 7, 'Q1': 10, 'P2': 7, 'C2': 4}, (values, log)
+    # Arrhenius rate laws without any energy patterns run with dG = 0
+    # (k = exp(-Ea0)) instead of failing to load (#202). BNG2 ODE for
+    # A(s~U) <-> A(s~P) Arrhenius(0.5,1) from 200 A(s~U): AP(2) = 77.0.
+    no_patterns = load('issue202')
+    proc, log, _ = run(no_patterns, folder, 'issue202_load')
+    assert proc.returncode == 0, log
+    ap = final_mean(no_patterns, folder, 'issue202', 'AP', seeds=40)
+    assert 71.0 < ap < 83.0, ap
+    # Moving a population molecule to another compartment moves one copy, not
+    # the whole population (#201). 100 copies of X leave EC at rate 0.5 each:
+    # X_EC(2) = 100*exp(-1) = 36.8, and the copies are conserved.
+    population_move = load('issue201')
+    _, log, data = run(population_move, folder, 'issue201_rows', extra=('-cb',))
+    header = next(line.lstrip('# ').split() for line in data.splitlines() if line.startswith('#'))
+    rows = [line.split() for line in data.splitlines() if line and not line.startswith('#')]
+    assert rows, log
+    assert all(float(row[header.index('X_EC')]) + float(row[header.index('X_CP')]) == 100 for row in rows), rows
+    x_ec = final_mean(population_move, folder, 'issue201', 'X_EC', seeds=40)
+    assert 32.0 < x_ec < 41.5, x_ec
+
     # Molecules observables with disconnected patterns count every injective
     # embedding per root molecule, while {MatchOnce} still counts once per
     # complex (#197).
@@ -1484,4 +1561,10 @@ print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling,
       'species-level fixed ($) species handling (#186), Arrhenius rule/energy-pattern contexts, repeated sites, '
       'ring opening, cooperativity equilibrium, and live RNF parameter updates (#183), and compartmental '
       'Michaelis-Menten volume scaling in default and -rm modes (RuleWorld/BNG3#1116).')
+print('XML regressions passed (#195): local functions reading a system observable refresh complexes without the local observable molecules.')
+print('XML regressions passed (#194): two molecules of a disconnected reactant pattern map to two distinct molecules.')
+print('XML regressions passed (#196): Arrhenius expansion keeps exclude_reactants and {MatchOnce}.')
+print('XML regressions passed (#198): Species count conditions count every match of equivalent sites.')
+print('XML regressions passed (#202): Arrhenius rate laws without energy patterns.')
+print('XML regressions passed (#201): moving a population molecule moves one copy.')
 print('XML regressions passed (#197): disconnected Molecules observables count every embedding.')

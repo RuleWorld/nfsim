@@ -673,9 +673,57 @@ bool MoveTransformation::mapSpeciesMoleculeCompartment(
 	return false;
 }
 
+// A population molecule stands for all the copies of its species, so moving it
+// would move every copy at once.  Move one copy instead: take one from the
+// source population and add one to the population of the same states in the
+// destination compartment, creating that population if needed (#201).  The
+// source is a reactant, so the firing updates its observables and reaction
+// membership; the destination is not, so update it here.
+static void moveOnePopulationCopy(Molecule *source, Compartment *destination)
+{
+	if (destination == NULL || source->getCompartment() == destination) return;
+	MoleculeType *mt = source->getMoleculeType();
+	const int nComps = mt->getNumOfComponents();
+	Molecule *dest = NULL;
+	for (int i = 0; i < mt->getMoleculeCount() && dest == NULL; i++) {
+		Molecule *candidate = mt->getMolecule(i);
+		if (candidate == source || !candidate->isAlive() ||
+				candidate->getCompartment() != destination) continue;
+		bool sameStates = true;
+		for (int c = 0; c < nComps && sameStates; c++) {
+			if (candidate->getComponentState(c) != source->getComponentState(c)) sameStates = false;
+		}
+		if (sameStates) dest = candidate;
+	}
+	if (dest == NULL) {
+		dest = mt->genDefaultMolecule(destination);
+		for (int c = 0; c < nComps; c++) dest->setComponentState(c, source->getComponentState(c));
+		dest->setPopulation(0);
+		mt->addMoleculeToRunningSystem(dest);
+		System *system = mt->getSystem();
+		if (system->isUsingComplex() && dest->getComplexID() >= 0)
+			system->addComplexToSpeciesObservables(dest->getComplex());
+	}
+	source->decrementPopulation();
+	dest->removeFromObservables();
+	dest->incrementPopulation();
+	dest->addToObservables();
+	mt->updateRxnMembership(dest);
+}
+
 void MoveTransformation::apply(Mapping *m, MappingSet **ms)
 {
     Molecule *primaryMol = m->getMolecule();
+
+    if (primaryMol->isPopulationType()) {
+        Compartment *destination = newCompartment;
+        if (isSpeciesTransport &&
+            !mapSpeciesMoleculeCompartment(primaryMol, primaryMol->getSpeciesCompartment(), destination)) {
+            return;
+        }
+        moveOnePopulationCopy(primaryMol, destination);
+        return;
+    }
 
     if (isSpeciesTransport) {
         Compartment *actualSource = primaryMol->getSpeciesCompartment();
@@ -724,7 +772,13 @@ void MoveTransformation::apply(Mapping *m, MappingSet **ms, string &logstr)
 {
     Molecule *primaryMol = m->getMolecule();
 
-    if (isSpeciesTransport) {
+    if (primaryMol->isPopulationType()) {
+        Compartment *destination = newCompartment;
+        if (!isSpeciesTransport ||
+            mapSpeciesMoleculeCompartment(primaryMol, primaryMol->getSpeciesCompartment(), destination)) {
+            moveOnePopulationCopy(primaryMol, destination);
+        }
+    } else if (isSpeciesTransport) {
         Compartment *actualSource = primaryMol->getSpeciesCompartment();
         list<Molecule *> members;
         Molecule::breadthFirstSearch(members, primaryMol, 1000000);

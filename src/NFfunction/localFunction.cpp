@@ -7,6 +7,7 @@
 
 
 #include "NFfunction.hh"
+#include <set>
 
 
 
@@ -478,14 +479,25 @@ double LocalFunction::evaluateOn(Complex *c) {
 //type-II values (and the DOR rate factors derived from them) follow the
 //observable instead of going stale (ruleworld/nfsim#104).
 void LocalFunction::refreshTypeIIValues() {
-	for(int i=0; i<n_typeIImolecules; i++) {
-		MoleculeType *mt = typeII_mol[i];
+	// A system observable this function reads has changed, so every molecule
+	// that carries the function's value (a type I molecule) needs a new value.
+	// Visit the type I molecules themselves: a complex that holds no molecule
+	// the local observable counts (no type II molecule) still carries a value
+	// that depends on the system observable (ruleworld/nfsim#195).
+	set <int> refreshedComplexes;
+	for(int i=0; i<n_typeImolecules; i++) {
+		MoleculeType *mt = typeI_mol[i];
 		if(mt==0) continue;
 		for(int m=0; m<mt->getMoleculeCount(); m++) {
 			Molecule *mol = mt->getMolecule(m);
-			if(mol!=0 && mol->isAlive()) {
-				this->evaluateOn(mol, LocalFunction::SPECIES);
+			if(mol==0 || !mol->isAlive()) continue;
+			if(isEverEvaluatedOnSpeciesScope && system->isUsingComplex()) {
+				// One evaluation updates every type I molecule of the complex.
+				int complexId = mol->getComplexID();
+				if(complexId>=0 && !refreshedComplexes.insert(complexId).second) continue;
 			}
+			this->evaluateOn(mol, isEverEvaluatedOnSpeciesScope ?
+					LocalFunction::SPECIES : LocalFunction::MOLECULE);
 		}
 	}
 }

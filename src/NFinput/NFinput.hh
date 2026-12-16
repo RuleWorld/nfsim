@@ -148,7 +148,8 @@ namespace NFinput {
 			map<string,int> &allowedStates,
 			int obsType,
 			bool verbose,
-			int &suggestedTraversalLimit);
+			int &suggestedTraversalLimit,
+			vector <int> *termGroupIds = NULL);
 
 
 

@@ -293,10 +293,18 @@ int MoleculesObservable::countMatches(const list <Molecule *> &members) const
 {
 	int total = 0;
 	for(int t=0; t<n_templates; t++) {
+		const bool isMatchOnce = (matchOnce && matchOnce[t]);
 		for(auto molIter=members.begin(); molIter!=members.end(); molIter++) {
-			if ( templateMolecules[t]->compare(*molIter) ) {
-				total += (*molIter)->getPopulation();
-				if(matchOnce && matchOnce[t]) break;
+			if (isMatchOnce) {
+				if ( templateMolecules[t]->compare(*molIter) ) {
+					total += (*molIter)->getPopulation();
+					break;
+				}
+			} else {
+				const int count = templateMolecules[t]->countMatches(*molIter, &members);
+				if (count > 0) {
+					total += count * (*molIter)->getPopulation();
+				}
 			}
 		}
 	}
@@ -360,9 +368,10 @@ int MoleculesObservable::isObservable(Molecule *m) const
 		//cout<< "\n"<< "\n"<< "\n";
 		//cout<<"starting!"<< "\n";
 
-		if ( templateMolecules[t]->compare(m) ) {
+		const int count = templateMolecules[t]->countMatches(m);
+		if ( count > 0 ) {
 			//cout<<"  adding one"<< "\n";
-			matches += m->getPopulation();
+			matches += count * m->getPopulation();
 			//return 1;
 		}
 		//else { cout<<"  nothing."<< "\n"; }
@@ -385,9 +394,7 @@ int MoleculesObservable::isObservable(Complex *c) const
 	for(int t=0; t<n_templates; t++) {
 		int localMatches = 0;
 		for(auto molIter=c->complexMembers.begin(); molIter!=c->complexMembers.end(); molIter++) {
-			if(templateMolecules[t]->compare(*molIter)) {
-				localMatches++;
-			}
+			localMatches += templateMolecules[t]->countMatches(*molIter, &(c->complexMembers));
 		}
 
 		if(relation[t] != NO_RELATION) {

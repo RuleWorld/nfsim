@@ -518,12 +518,23 @@ int SpeciesObservable::isObservable(Complex *c) const
 
 		//Handle stoichiometric observables
 		else {
+			// The templates of one pattern (its equivalent-site permutations,
+			// #198) are consecutive and share a term group: count the matches of
+			// all of them, then test the condition once.
+			const bool grouped = ((int)termGroupIds.size() == n_templates);
+			int last = t;
+			if(grouped) {
+				while(last+1 < n_templates && termGroupIds[last+1] == termGroupIds[t]) last++;
+			}
 			int localMatches = 0;
-			for(c->molIter=c->complexMembers.begin(); c->molIter!=c->complexMembers.end();c->molIter++) {
-				if(templateMolecules[t]->compare(*(c->molIter)) ) {
-					localMatches++;
+			for(int k=t; k<=last; k++) {
+				for(c->molIter=c->complexMembers.begin(); c->molIter!=c->complexMembers.end();c->molIter++) {
+					if(templateMolecules[k]->compare(*(c->molIter)) ) {
+						localMatches++;
+					}
 				}
 			}
+			t = last;
 
 			// reset iterator to beginning
 			c->molIter = c->complexMembers.begin();

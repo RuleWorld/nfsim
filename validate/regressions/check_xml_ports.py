@@ -1500,6 +1500,16 @@ with tempfile.TemporaryDirectory() as temporary:
     ap_mean = sum(ap_values) / len(ap_values)
     # BNG2 ODE: AP(0.3) = 47.9 with {MatchOnce}; dropping it gives 78.0.
     assert 41.0 < ap_mean < 55.0, ap_mean
+    # A Species pattern with a count condition counts every way of matching
+    # equivalent sites (#198). BNG2: 7 complexes have A(b!+) twice (one per
+    # bound site), 10 have it once; C()==2 has no equivalent sites.
+    _, log, data = run(load('issue198'), folder, 'issue198', extra=('-cb',))
+    header = next(line.lstrip('# ').split() for line in data.splitlines() if line.startswith('#'))
+    rows = [line.split() for line in data.splitlines() if line and not line.startswith('#')]
+    assert rows, log
+    for row in rows:
+        values = {name: float(row[header.index(name)]) for name in ('Q2', 'Q1', 'P2', 'C2')}
+        assert values == {'Q2': 7, 'Q1': 10, 'P2': 7, 'C2': 4}, (values, log)
 
 
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
@@ -1523,3 +1533,4 @@ print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling,
 print('XML regressions passed (#195): local functions reading a system observable refresh complexes without the local observable molecules.')
 print('XML regressions passed (#194): two molecules of a disconnected reactant pattern map to two distinct molecules.')
 print('XML regressions passed (#196): Arrhenius expansion keeps exclude_reactants and {MatchOnce}.')
+print('XML regressions passed (#198): Species count conditions count every match of equivalent sites.')

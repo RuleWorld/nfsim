@@ -1,0 +1,24 @@
+begin model
+begin molecule types
+  A(b,b)
+  B(a)
+  C(c)
+  Dum(s~0~1)
+end molecule types
+begin seed species
+  A(b!1,b).B(a!1) 10
+  A(b!1,b!2).B(a!1).B(a!2) 7
+  C(c!1).C(c!1) 4
+  Dum(s~0) 1
+end seed species
+begin observables
+  Species Q2 A(b!+)==2
+  Species Q1 A(b!+)==1
+  Species P2 A(b!1).B(a!1)==2
+  Species C2 C()==2
+end observables
+begin reaction rules
+  Dum(s~0) -> Dum(s~1) 1e-9
+end reaction rules
+end model
+writeXML()

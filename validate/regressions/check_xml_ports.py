@@ -1453,6 +1453,18 @@ with tempfile.TemporaryDirectory() as temporary:
             mode_name, m_a.group(1), expected_updated_a
         )
 
+    # A Species pattern with a count condition counts every way of matching
+    # equivalent sites (#198). BNG2: 7 complexes have A(b!+) twice (one per
+    # bound site), 10 have it once; C()==2 has no equivalent sites.
+    _, log, data = run(load('issue198'), folder, 'issue198', extra=('-cb',))
+    header = next(line.lstrip('# ').split() for line in data.splitlines() if line.startswith('#'))
+    rows = [line.split() for line in data.splitlines() if line and not line.startswith('#')]
+    assert rows, log
+    for row in rows:
+        values = {name: float(row[header.index(name)]) for name in ('Q2', 'Q1', 'P2', 'C2')}
+        assert values == {'Q2': 7, 'Q1': 10, 'P2': 7, 'C2': 4}, (values, log)
+
+
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
       'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '
@@ -1471,3 +1483,4 @@ print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling,
       'species-level fixed ($) species handling (#186), Arrhenius rule/energy-pattern contexts, repeated sites, '
       'ring opening, cooperativity equilibrium, and live RNF parameter updates (#183), and compartmental '
       'Michaelis-Menten volume scaling in default and -rm modes (RuleWorld/BNG3#1116).')
+print('XML regressions passed (#198): Species count conditions count every match of equivalent sites.')

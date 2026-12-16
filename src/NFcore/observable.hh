@@ -218,11 +218,17 @@ namespace NFcore
 			virtual int isObservable(Molecule *m) const;
 			virtual int isObservable(Complex *c) const;
 
+			/* The pattern each template comes from.  A pattern with a count
+			 * condition has one template per way of matching its equivalent
+			 * sites; the condition is tested on the matches of all of them. */
+			void setTermGroupIds(const vector <int> &ids) { termGroupIds = ids; }
+
 		protected:
 
 			// information for processing stochiometric observables
 			int *relation;
 			int *quantity;
+			vector <int> termGroupIds;
 
 
 

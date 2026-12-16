@@ -4580,7 +4580,8 @@ bool NFinput::readObservableForTemplateMolecules(TiXmlElement *pObs,
 		map<string,int> &allowedStates,
 		int obsType,
 		bool verbose,
-		int &suggestedTraversalLimit) {
+		int &suggestedTraversalLimit,
+		vector <int> *termGroupIds) {
 
 
 	TiXmlElement *pListOfPatterns = pObs->FirstChildElement("ListOfPatterns");
@@ -4594,8 +4595,10 @@ bool NFinput::readObservableForTemplateMolecules(TiXmlElement *pObs,
 
 	//Read the pattern for symmetry
 	TiXmlElement *pPattern;
+	int patternIndex = -1;
 	for ( pPattern = pListOfPatterns->FirstChildElement("Pattern"); pPattern != 0; pPattern = pPattern->NextSiblingElement("Pattern"))
 	{
+		patternIndex++;
 		const char *patternName = pPattern->Attribute("id");
 		if(!patternName) {
 			cerr<<"Pattern tag in observable "<<observableName<<" without a valid 'id' attribute.  Quiting"<<endl;
@@ -4630,8 +4633,14 @@ bool NFinput::readObservableForTemplateMolecules(TiXmlElement *pObs,
 		if(pListOfMols) {
 
 			//We only need to create a new template molecule for each case of symmetry
-			//if the observable is a Molecules type and counts every match
-			if(obsType==Observable::MOLECULES && !patternMatchOnce)
+			//if the observable is a Molecules type and counts every match, or a
+			//Species pattern with a count condition (==, <, ...): that condition is
+			//on the number of matches in the complex, so every way of matching
+			//equivalent sites has to be counted (#198).  The templates of one
+			//pattern share a term group, whose matches are summed before the
+			//condition is tested.
+			if((obsType==Observable::MOLECULES && !patternMatchOnce) ||
+					(obsType==Observable::SPECIES && !relation.empty()))
 			{
 				map <string, component> comps;
 				map <string, component> symComps;
@@ -4657,6 +4666,7 @@ bool NFinput::readObservableForTemplateMolecules(TiXmlElement *pObs,
 					stochRelation.push_back(relation);
 					stochQuantity.push_back(quantity);
 					matchOnce.push_back(false);
+					if(termGroupIds) termGroupIds->push_back(patternIndex);
 					if(verbose && !relation.empty()) {
 						cout<<"\t\t\t\t\tHas stoichiometric constraint: '"<<relation<<" "<<quantity<<"'"<<endl;
 					}
@@ -4677,6 +4687,7 @@ bool NFinput::readObservableForTemplateMolecules(TiXmlElement *pObs,
 				stochRelation.push_back(relation);
 				stochQuantity.push_back(quantity);
 				matchOnce.push_back(patternMatchOnce);
+				if(termGroupIds) termGroupIds->push_back(patternIndex);
 				if(verbose && !relation.empty()) {
 					cout<<"\t\t\t\t\tHas stoichiometric constraint: '"<<relation<<" "<<quantity<<"'"<<endl;
 				}
@@ -4805,9 +4816,11 @@ bool NFinput::initObservables(
 				vector <string> stochRelation;
 				vector <int> stochQuantity;
 				vector <bool> matchOnce;
-				if(!readObservableForTemplateMolecules(pObs,observableName,tmList,stochRelation,stochQuantity,matchOnce,s,parameter,allowedStates,Observable::SPECIES,verbose, suggestedTraversalLimit)) {return false;}
+				vector <int> termGroupIds;
+				if(!readObservableForTemplateMolecules(pObs,observableName,tmList,stochRelation,stochQuantity,matchOnce,s,parameter,allowedStates,Observable::SPECIES,verbose, suggestedTraversalLimit, &termGroupIds)) {return false;}
 
 				SpeciesObservable *so = new SpeciesObservable(observableName,tmList,stochRelation,stochQuantity);
+				so->setTermGroupIds(termGroupIds);
 				s->addObservableForOutput(so);
 
 			}

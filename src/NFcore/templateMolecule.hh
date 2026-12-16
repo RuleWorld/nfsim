@@ -133,6 +133,12 @@ namespace NFcore
 		   match.  findSymCompForks() must have been called on the pattern. */
 		bool compareAll(Molecule *m, ReactantContainer *rc, vector<MappingSet*> &matches);
 
+		/* Counts all embeddings of this pattern rooted at m.  For a single
+		   connected pattern this is 0 or 1; for a pattern with disconnected
+		   parts (connectedTo edges) it counts every injective assignment of
+		   the remaining bonded components in m's complex (#197). */
+		int countMatches(Molecule *m, const list<Molecule *> *knownComplexMembers = nullptr);
+
 		/* Records, for each symmetric component bonded in the pattern,
 		   whether the templates beyond it hold a map generator other than
 		   context, a tag included, so that compareAll() has to try each site
@@ -316,6 +322,8 @@ namespace NFcore
 		static const int MAX_DISJOINT_ITER = 100000;
 		static bool s_inDisjointMatch;
 		static std::unordered_set<std::pair<TemplateMolecule*, Molecule*>, PairHasher> s_failedMatchCache;
+		static bool s_skipConnectedTo;
+		static vector<Molecule *> *s_componentClaimedMols;
 
 		// The choices compareAll() steps through: a decision is a symmetric
 		// component whose bonded molecule could be any of several, each giving

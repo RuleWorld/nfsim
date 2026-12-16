@@ -1530,6 +1530,18 @@ with tempfile.TemporaryDirectory() as temporary:
     x_ec = final_mean(population_move, folder, 'issue201', 'X_EC', seeds=40)
     assert 32.0 < x_ec < 41.5, x_ec
 
+    # Molecules observables with disconnected patterns count every injective
+    # embedding per root molecule, while {MatchOnce} still counts once per
+    # complex (#197).
+    disconnected_obs = load('issue197')
+    for mode_name, extra_flags in (('default', ()), ('cb', ('-cb',)), ('connect', ('-connect',))):
+        proc, log, data = run(disconnected_obs, folder, f'issue197_{mode_name}', extra=extra_flags)
+        assert proc.returncode == 0, (mode_name, log)
+        header = next(line.lstrip('# ').split() for line in data.splitlines() if line.startswith('#'))
+        last_row = [line.split() for line in data.splitlines() if line and not line.startswith('#')][-1]
+        assert float(last_row[header.index('A_pair')]) == 60.0, (mode_name, last_row)
+        assert float(last_row[header.index('AB')]) == 20.0, (mode_name, last_row)
+        assert float(last_row[header.index('A_pair_once')]) == 10.0, (mode_name, last_row)
 
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
@@ -1555,3 +1567,4 @@ print('XML regressions passed (#196): Arrhenius expansion keeps exclude_reactant
 print('XML regressions passed (#198): Species count conditions count every match of equivalent sites.')
 print('XML regressions passed (#202): Arrhenius rate laws without energy patterns.')
 print('XML regressions passed (#201): moving a population molecule moves one copy.')
+print('XML regressions passed (#197): disconnected Molecules observables count every embedding.')

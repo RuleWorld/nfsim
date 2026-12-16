@@ -1,0 +1,26 @@
+# Particle model; issue201.xml is its BNG2 writeXML() output with X marked
+# population="1" (BNG2 does not write population transport for compartments).
+begin model
+begin parameters
+  kt 0.5
+end parameters
+begin compartments
+  EC 3 1
+  PM 2 1 EC
+  CP 3 1 PM
+end compartments
+begin molecule types
+  X()
+end molecule types
+begin seed species
+  @EC:X() 100
+end seed species
+begin observables
+  Molecules X_EC @EC:X()
+  Molecules X_CP @CP:X()
+end observables
+begin reaction rules
+  @EC:X() -> @CP:X() kt
+end reaction rules
+end model
+writeXML()

@@ -1518,6 +1518,17 @@ with tempfile.TemporaryDirectory() as temporary:
     assert proc.returncode == 0, log
     ap = final_mean(no_patterns, folder, 'issue202', 'AP', seeds=40)
     assert 71.0 < ap < 83.0, ap
+    # Moving a population molecule to another compartment moves one copy, not
+    # the whole population (#201). 100 copies of X leave EC at rate 0.5 each:
+    # X_EC(2) = 100*exp(-1) = 36.8, and the copies are conserved.
+    population_move = load('issue201')
+    _, log, data = run(population_move, folder, 'issue201_rows', extra=('-cb',))
+    header = next(line.lstrip('# ').split() for line in data.splitlines() if line.startswith('#'))
+    rows = [line.split() for line in data.splitlines() if line and not line.startswith('#')]
+    assert rows, log
+    assert all(float(row[header.index('X_EC')]) + float(row[header.index('X_CP')]) == 100 for row in rows), rows
+    x_ec = final_mean(population_move, folder, 'issue201', 'X_EC', seeds=40)
+    assert 32.0 < x_ec < 41.5, x_ec
 
 
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
@@ -1543,3 +1554,4 @@ print('XML regressions passed (#194): two molecules of a disconnected reactant p
 print('XML regressions passed (#196): Arrhenius expansion keeps exclude_reactants and {MatchOnce}.')
 print('XML regressions passed (#198): Species count conditions count every match of equivalent sites.')
 print('XML regressions passed (#202): Arrhenius rate laws without energy patterns.')
+print('XML regressions passed (#201): moving a population molecule moves one copy.')

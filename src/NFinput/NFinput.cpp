@@ -3364,6 +3364,9 @@ bool NFinput::initReactionRulePermutation(
 							return false;
 						}
 
+						// Reactions the expansion adds start here; the rule's reactant
+						// filters and {MatchOnce} flags are carried onto them below (#196).
+						const int firstExpandedReaction = s->getNumOfReactions();
 						ArrheniusRuleContext xmlRuleCtx;
 						xmlRuleCtx.phiExpr = [s, phi_v_str]() -> double {
 							map<string, double> params = s->getParameterMap();
@@ -3738,6 +3741,54 @@ bool NFinput::initReactionRulePermutation(
 							cerr << "Could not expand Arrhenius rule " << rxnName << "." << endl;
 							delete ts;
 							return false;
+						}
+
+						// The expansion builds each reaction from its own TransformationSet,
+						// so the rule's exclude_reactants / include_reactants filters and its
+						// {MatchOnce} reactants, which were read onto 'ts' and matchOnceList,
+						// must be carried onto every reaction it added (#196).  An expanded
+						// binding reaction orders its reactants by the AddBond sites, which
+						// need not follow the rule's reactant order, so map each rule
+						// reactant to its place in the expanded reactions.
+						bool anyMatchOnce = false;
+						for (unsigned int i = 0; i < matchOnceList.size(); i++)
+							if (matchOnceList[i]) anyMatchOnce = true;
+						if (anyMatchOnce || ts->hasReactantFilters()) {
+							const unsigned int nRuleReactants = ts->getNreactants();
+							vector <int> expandedIndexOf(nRuleReactants, -1);
+							if (nRuleReactants == 1) {
+								expandedIndexOf[0] = 0;
+							} else if (nRuleReactants == 2 && addBondCount == 1) {
+								auto reactantOfSite = [&](const string &siteId) -> int {
+									for (map <string,int>::iterator it = reactantIndexMap.begin(); it != reactantIndexMap.end(); ++it) {
+										const string prefix = it->first + "_";
+										if (siteId.compare(0, prefix.size(), prefix) == 0) return it->second;
+									}
+									return -1;
+								};
+								int r1 = reactantOfSite(addBondSite1Id);
+								int r2 = reactantOfSite(addBondSite2Id);
+								if (r1 >= 0 && r2 >= 0 && r1 != r2) {
+									expandedIndexOf[r1] = 0;
+									expandedIndexOf[r2] = 1;
+								}
+							}
+							for (int idx = firstExpandedReaction; idx < s->getNumOfReactions(); idx++) {
+								ReactionClass *expandedRxn = s->getReaction(idx);
+								bool mapped = expandedRxn->getNumOfReactants() == nRuleReactants;
+								for (unsigned int r = 0; mapped && r < nRuleReactants; r++)
+									if (expandedIndexOf[r] < 0) mapped = false;
+								if (mapped && ts->hasReactantFilters())
+									mapped = expandedRxn->getTransformationSet()->copyReactantFiltersFrom(ts, expandedIndexOf);
+								if (!mapped) {
+									cerr << "Arrhenius rule " << rxnName << " has reactant filters or {MatchOnce} "
+									     << "that cannot be carried onto its expanded reactions." << endl;
+									delete ts;
+									return false;
+								}
+								for (unsigned int r = 0; r < nRuleReactants && r < matchOnceList.size(); r++)
+									if (matchOnceList[r]) expandedRxn->setMatchOnce(expandedIndexOf[r], true);
+							}
 						}
 
 						// Skip normal reaction creation -- expansion already registered all rules.

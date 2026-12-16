@@ -257,7 +257,7 @@ int runNFsimMain(int argc, char *argv[])
 {
 
 
-	string versionNumber = "2.0.1";
+	string versionNumber = "2.0.2";
 	cout<<"starting NFsim v"+versionNumber+"..."<<endl<<endl;
 	clock_t start,finish;
 	double time;

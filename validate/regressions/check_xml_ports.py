@@ -1453,6 +1453,35 @@ with tempfile.TemporaryDirectory() as temporary:
             mode_name, m_a.group(1), expected_updated_a
         )
 
+    # An Arrhenius rule is expanded into energy-specific reactions, each with
+    # its own TransformationSet; the rule's exclude_reactants and {MatchOnce}
+    # must be carried onto all of them (#196).
+    arr_exclude = load('issue196_exclude')
+    for seed in range(3):
+        _, log, data = run(arr_exclude, folder, 'issue196_exclude_{0}'.format(seed), extra=('-cb',), seed=123 + seed)
+        header = next(line.lstrip('# ').split() for line in data.splitlines() if line.startswith('#'))
+        rows = [line.split() for line in data.splitlines() if line and not line.startswith('#')]
+        assert rows, log
+        # A(t~1) is excluded from binding (BNG2 ODE: AB1 = 0); A(t~0) binds.
+        assert all(float(row[header.index('AB1')]) == 0 for row in rows), (seed, rows)
+        assert float(rows[-1][header.index('AB0')]) > 90, (seed, rows)
+    arr_matchonce_xml = folder / 'issue196_matchonce.xml'
+    ET.ElementTree(load('issue196_matchonce')).write(arr_matchonce_xml)
+    ap_values = []
+    for seed in range(60):
+        out = folder / 'issue196_matchonce_{0}.gdat'.format(seed)
+        proc = subprocess.run([BINARY, '-xml', str(arr_matchonce_xml), '-o', str(out), '-sim', '0.3',
+                               '-oSteps', '1', '-seed', str(123 + seed), '-cb'],
+                              capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        lines = [line for line in out.read_text().splitlines() if line.strip()]
+        header = lines[0].lstrip('# ').split()
+        ap_values.append(float(lines[-1].split()[header.index('AP')]))
+    ap_mean = sum(ap_values) / len(ap_values)
+    # BNG2 ODE: AP(0.3) = 47.9 with {MatchOnce}; dropping it gives 78.0.
+    assert 41.0 < ap_mean < 55.0, ap_mean
+
+
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
       'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '
@@ -1471,3 +1500,4 @@ print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling,
       'species-level fixed ($) species handling (#186), Arrhenius rule/energy-pattern contexts, repeated sites, '
       'ring opening, cooperativity equilibrium, and live RNF parameter updates (#183), and compartmental '
       'Michaelis-Menten volume scaling in default and -rm modes (RuleWorld/BNG3#1116).')
+print('XML regressions passed (#196): Arrhenius expansion keeps exclude_reactants and {MatchOnce}.')

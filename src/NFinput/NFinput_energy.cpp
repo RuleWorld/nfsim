@@ -530,6 +530,22 @@ bool parseEnergyPatterns(
 }
 
 /*
+ * A model may use Arrhenius rate laws without any energy patterns.  Then every
+ * reaction has dG = 0 and k = exp(-Ea0), as BioNetGen computes, so expand the
+ * rule with an empty EnergyFunction instead of refusing it (#202).
+ */
+static EnergyFunction *energyFunctionForArrhenius(System *s)
+{
+    EnergyFunction *ef = s->getEnergyFunction();
+    if (!ef) {
+        // Same defaults as parseEnergyPatterns(); each rule supplies its own phi.
+        ef = new EnergyFunction(0.5, 1.0);
+        s->setEnergyFunction(ef);
+    }
+    return ef;
+}
+
+/*
  * Create compact or materialized reaction classes from an energy binding rule.
  */
 bool createExpandedBindingReactions(
@@ -552,7 +568,7 @@ bool createExpandedBindingReactions(
 {
     (void)parameter;
     (void)allowedStates;
-    EnergyFunction *ef = s->getEnergyFunction();
+    EnergyFunction *ef = energyFunctionForArrhenius(s);
     if (!ef) return false;
 
     string mt1Name = molType1->getName();
@@ -823,7 +839,7 @@ bool createExpandedStateChangeReactions(
     const string &energyComponent,
     const ArrheniusRuleContext &ruleContext)
 {
-    EnergyFunction *ef = s->getEnergyFunction();
+    EnergyFunction *ef = energyFunctionForArrhenius(s);
     if (!ef || !molType || stateFrom.empty() || stateTo.empty()) return false;
 
     const string energyStateComp = energyComponent.empty() ? component : energyComponent;

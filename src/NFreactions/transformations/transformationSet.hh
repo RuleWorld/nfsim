@@ -401,6 +401,12 @@ namespace NFcore
 
 			void addExcludeReactant(int reactantIndex, TemplateMolecule *pattern, const map<string, TemplateMolecule*>& parsedTemplates);
 			void addIncludeReactant(int reactantIndex, TemplateMolecule *pattern, const map<string, TemplateMolecule*>& parsedTemplates);
+			/* Copies the reactant filters (exclude_reactants / include_reactants) of
+			 * another TransformationSet, renumbering reactants: a filter on reactant i
+			 * of 'other' is added here on reactant newIndexOf[i].  Returns false if a
+			 * filtered reactant has no counterpart (newIndexOf[i] < 0). */
+			bool copyReactantFiltersFrom(const TransformationSet *other, const vector<int> &newIndexOf);
+			bool hasReactantFilters() const { return !reactantFilters.empty(); }
 			bool checkReactantFilters(int reactantIndex, Molecule *mol) const;
 
 			void addExcludeProduct(int productIndex, TemplateMolecule *pattern, const map<string, TemplateMolecule*>& parsedTemplates);

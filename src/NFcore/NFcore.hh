@@ -2176,6 +2176,7 @@ namespace NFcore
 			virtual int getCorrectedReactantCount(unsigned int reactantIndex) const = 0;
 			virtual void printFullDetails() const = 0;
 
+			TransformationSet *getTransformationSet() const { return transformationSet; }
 			void setMatchOnce(unsigned int reactantIndex, bool val) {
 				if (reactantIndex < n_reactants) matchOncePerReactant[reactantIndex] = val;
 			}

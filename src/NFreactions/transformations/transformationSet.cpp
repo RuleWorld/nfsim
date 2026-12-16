@@ -1799,6 +1799,17 @@ void TransformationSet::addIncludeReactant(int reactantIndex, TemplateMolecule *
 	reactantFilters.push_back(rf);
 }
 
+bool TransformationSet::copyReactantFiltersFrom(const TransformationSet *other, const vector<int> &newIndexOf) {
+	for (const auto &rf : other->reactantFilters) {
+		if (rf.reactantIndex < 0 || rf.reactantIndex >= (int)newIndexOf.size() || newIndexOf[rf.reactantIndex] < 0)
+			return false;
+		ReactantFilter copy = rf;
+		copy.reactantIndex = newIndexOf[rf.reactantIndex];
+		reactantFilters.push_back(copy);
+	}
+	return true;
+}
+
 bool TransformationSet::checkReactantFilters(int reactantIndex, Molecule *mol) const {
 	if (reactantFilters.empty()) return true;
 

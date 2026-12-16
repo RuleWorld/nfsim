@@ -1551,6 +1551,15 @@ with tempfile.TemporaryDirectory() as temporary:
     a1_vals = []
     for s_idx in range(40):
         proc, log, data = run(nested_local, folder, f'issue200_{s_idx}',
+                              extra=('-cb',), seed=1 + s_idx)
+        assert proc.returncode == 0, log
+        header = next(line.lstrip('# ').split() for line in data.splitlines() if line.startswith('#'))
+        rows = [line.split() for line in data.splitlines() if line and not line.startswith('#')]
+        assert len(rows) >= 2, rows
+        a1_vals.append(float(rows[1][header.index('A1')]))
+    a1_mean = sum(a1_vals) / len(a1_vals)
+    assert 73.0 < a1_mean < 82.0, a1_mean
+
     # TotalRate rules must not lose rate to null-event rejections (ring
     # unbinding that fails '+' product molecularity, or 2-copy homodimer
     # self-pairing) (#199).  At t=1 (rows[2] of -sim 2 -oSteps 4):
@@ -1566,10 +1575,6 @@ with tempfile.TemporaryDirectory() as temporary:
         assert proc.returncode == 0, log
         header = next(line.lstrip('# ').split() for line in data.splitlines() if line.startswith('#'))
         rows = [line.split() for line in data.splitlines() if line and not line.startswith('#')]
-        assert len(rows) >= 2, rows
-        a1_vals.append(float(rows[1][header.index('A1')]))
-    a1_mean = sum(a1_vals) / len(a1_vals)
-    assert 73.0 < a1_mean < 82.0, a1_mean
         assert len(rows) >= 3, rows
         free_a_vals.append(float(rows[2][header.index('FreeA')]))
         free_c_vals.append(float(rows[2][header.index('FreeC')]))

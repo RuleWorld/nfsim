@@ -1,0 +1,20 @@
+begin model
+begin parameters
+  k 2.0
+end parameters
+begin molecule types
+  X(s,r~u~p)
+  S(x,a1)
+  A(s,p~u~p,q~u~p)
+end molecule types
+begin seed species
+  X(s!1,r~u).S(x!1,a1!2).A(s!2,p~u,q~u) 100
+end seed species
+begin observables
+  Molecules X_p X(r~p)
+end observables
+begin reaction rules
+  X(r~u).A(p~u).A(q~u) -> X(r~p).A(p~u).A(q~u) k
+end reaction rules
+end model
+writeXML()

@@ -2,7 +2,7 @@ import shutil
 import platform
 import os
 
-version = '2.0.1'
+version = '2.0.2'
 destdir = os.path.join(version, '{0}-{1}'.format(platform.system(), platform.architecture()[0]))
 os.makedirs(destdir)
 print('moving NFSIm to {0}\n'.format(destdir))

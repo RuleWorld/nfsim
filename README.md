@@ -33,7 +33,7 @@ master.
 If you use NFsim in your research, please cite both:
 
 1. **This software**, with the version you used: Kutuva A, Hlavacek WS,
-   Faeder JR. NFsim, version 2.0.1. https://github.com/RuleWorld/nfsim.
+   Faeder JR. NFsim, version 2.0.2. https://github.com/RuleWorld/nfsim.
    The "Cite this repository" link on the GitHub page gives this citation in
    APA and BibTeX form (from `CITATION.cff`).
 2. **The NFsim paper**, for the network-free simulation method: Sneddon MW,
@@ -260,6 +260,32 @@ is opt-in and adds measurement overhead; ordinary runs do not write a profile.
 Use fixed seeds and compare model output separately when evaluating a change.
 
 ## Release Notes
+
+### v2.0.2 December, 2026
+
+NFsim 2.0.2 fixes all issues reported after 2.0.1 (#156, #159, #160 to #202),
+resolves the remaining known issues from 2.0.1 (#105, #116, #156), and adds
+memory-safety fixes found with AddressSanitizer/UBSan.
+
+**Rule matching, observables, and TotalRate**
+- Match every choice at repeated sites, leave tags out of match equality, and avoid unnecessary symmetry choices on untransformed molecules (#164, #165).
+- Count `{MatchOnce}` `Molecules` observables once per complex (#163), count every injective embedding for disconnected `Molecules` observables (#197), and count every match of equivalent sites for `Species` count conditions (#198).
+- Map two molecules of a disconnected reactant pattern to distinct molecules (#194).
+- Sample valid matches for `TotalRate` rules without null-event thinning (#199).
+- Hold fixed (`$`) species by component states rather than molecule type (#186), and round non-integer seed amounts to the nearest whole number with a warning (#160).
+
+**Functions, local functions, and expressions**
+- Hold observable-reading rates during setup molecule counting (#162), load functional rate laws on bimolecular compartmental rules and exit non-zero on error (#168, #170), and evaluate species-scoped local functions at the head molecule (#173).
+- Refresh every molecule affected by a local function reading a system observable (#195), fix catalyst counting in local-function rules (#156), and resolve nested `CompositeFunction` calls and identifier boundaries (#200).
+- Refuse negative or `NaN` elementary rate constants at load and on parameter update (#181).
+
+**Compartments, transport, and energy / Arrhenius models**
+- Fix zero-order synthesis volume scaling (#185), compartmental Michaelis-Menten volume scaling (#192), membrane-spanning species compartments and transport (#184), single-copy transport for population molecules (#201), dynamic compartment size updates (#105), and compartmental species output for `simulate_nf` -> `simulate_ode` continuation (#159).
+- Fix Arrhenius contexts, repeated sites, ring opening, cooperativity equilibrium, compartment volume scaling, and RNF updates (#183), preserve reactant filters and `{MatchOnce}` on expanded Arrhenius reactions (#196), and allow Arrhenius rate laws in models without energy patterns (#202).
+
+**RuleMonkey mode and memory safety**
+- Rewrite `-rm`/`-rulemonkey` mode to match RuleMonkey 3.x semantics (#116, #179) and resolve open issues #167, #175, #176, #177, #178 (#180).
+- Fix ASan heap-buffer-overflow in `DOR2RxnClass`, heap-buffer-overread in `muParserTokenReader::IsBuiltIn`, and uninitialized `System` fields (#187).
 
 ### v2.0.1 November, 2026
 

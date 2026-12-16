@@ -1453,6 +1453,17 @@ with tempfile.TemporaryDirectory() as temporary:
             mode_name, m_a.group(1), expected_updated_a
         )
 
+    # A local function that reads a system observable (G1) and a local one
+    # (B_obs(x)) must refresh every molecule carrying its value when G1
+    # changes, including those whose complex holds no B (#195). BNG2 ODE gives
+    # A1_free(2) = 31.33 for both the species- and the molecule-tagged rule;
+    # refreshing only complexes that contain a B froze the free A's at their
+    # t=0 rate (A1_free ~ 0.8).
+    for fixture in ('issue195', 'issue195_molecule'):
+        a1_free = final_mean(load(fixture), folder, fixture, 'A1_free', seeds=60)
+        assert 29.0 < a1_free < 33.5, (fixture, a1_free)
+
+
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
       'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '
@@ -1471,3 +1482,4 @@ print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling,
       'species-level fixed ($) species handling (#186), Arrhenius rule/energy-pattern contexts, repeated sites, '
       'ring opening, cooperativity equilibrium, and live RNF parameter updates (#183), and compartmental '
       'Michaelis-Menten volume scaling in default and -rm modes (RuleWorld/BNG3#1116).')
+print('XML regressions passed (#195): local functions reading a system observable refresh complexes without the local observable molecules.')

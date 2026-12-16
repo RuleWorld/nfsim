@@ -1,0 +1,24 @@
+
+begin model
+begin molecule types
+  A(s~0~1)
+  B(y)
+end molecule types
+begin seed species
+  A(s~0) 100
+  B(y) 2
+end seed species
+begin observables
+  Molecules A1 A(s~1)
+  Molecules Btot B()
+end observables
+begin functions
+  g(x) = 1.0 + Btot(x)
+  g2(x) = 2.0 + Btot(x)
+  f_sum(x) = g(x) + g2(x)
+end functions
+begin reaction rules
+  %x:A(s~0) -> %x:A(s~1) f_sum(x)
+end reaction rules
+end model
+writeXML()

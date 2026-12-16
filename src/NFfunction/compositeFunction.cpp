@@ -6,6 +6,7 @@
  */
 
 #include "NFfunction.hh"
+#include <algorithm>
 #include <cctype>
 #include <stdexcept>
 
@@ -13,6 +14,32 @@
 using namespace std;
 using namespace NFcore;
 using namespace mu;
+
+namespace {
+
+bool matchFunctionCallAt(const std::string &expr,
+                         std::string::size_type sPos,
+                         std::string::size_type nameLen,
+                         std::string::size_type &openPar,
+                         std::string::size_type &closePar) {
+	if (sPos > 0 && (std::isalnum(static_cast<unsigned char>(expr[sPos - 1])) ||
+	                 expr[sPos - 1] == '_')) {
+		return false;
+	}
+	std::string::size_type afterName = sPos + nameLen;
+	while (afterName < expr.size() &&
+	       std::isspace(static_cast<unsigned char>(expr[afterName]))) {
+		++afterName;
+	}
+	if (afterName >= expr.size() || expr[afterName] != '(') {
+		return false;
+	}
+	openPar = afterName;
+	closePar = expr.find_first_of(')', openPar);
+	return closePar != std::string::npos && closePar > openPar;
+}
+
+} // namespace
 
 
 CompositeFunction::CompositeFunction(System *s,
@@ -57,6 +84,10 @@ CompositeFunction::CompositeFunction(System *s,
 	this->gfNames = NULL;
 	this->gfs = NULL;
 	this->gfValues = NULL;
+	this->n_cfs = 0;
+	this->cfNames = NULL;
+	this->cfs = NULL;
+	this->cfValues = NULL;
 	this->n_lfs = 0;
 	this->lfNames = NULL;
 	this->lfs = NULL;
@@ -91,6 +122,10 @@ CompositeFunction::~CompositeFunction()
 	delete [] gfs;
 	delete [] gfValues;
 
+	delete [] cfNames;
+	delete [] cfs;
+	delete [] cfValues;
+
 	delete [] lfNames;
 	delete [] lfs;
 
@@ -123,6 +158,15 @@ void CompositeFunction::setGlobalObservableDependency(ReactionClass *r, System *
 			}
 		}
 	}
+
+	for(int i=0; i<this->n_cfs; i++) {
+		cfs[i]->setGlobalObservableDependency(r, s);
+	}
+	for(const auto &ref : refCfs) {
+		if (ref.cf != nullptr) {
+			ref.cf->setGlobalObservableDependency(r, s);
+		}
+	}
 }
 
 //call this immediately after you have read in all the functions, but before preparing for the simulation
@@ -144,6 +188,31 @@ void CompositeFunction::finalizeInitialization(System *s)
 		gfNames[i] = gf_tempVector.at(i)->getName();
 		gfValues[i] = 0;
 		gfs[i] = gf_tempVector.at(i);
+	}
+
+	// Find referenced zero-argument and argument-taking composite functions (#200).
+	vector <CompositeFunction *> cf_tempVector;
+	vector <CompositeFunction *> argCf_tempVector;
+	for(unsigned int i=0; i<n_allFuncs; i++) {
+		CompositeFunction *cf = s->getCompositeFunctionByName(allFuncNames[i]);
+		if(cf != 0 && cf != this) {
+			if (cf->getNumOfArgs() == 0) {
+				cf_tempVector.push_back(cf);
+			} else if (cf->getNumOfArgs() > 0 &&
+			           s->getLocalFunctionByName(allFuncNames[i]) == 0) {
+				argCf_tempVector.push_back(cf);
+			}
+		}
+	}
+
+	this->n_cfs = cf_tempVector.size();
+	this->cfNames = new string[n_cfs];
+	this->cfValues = new double[n_cfs];
+	this->cfs = new CompositeFunction * [n_cfs];
+	for(int i=0; i<n_cfs; i++) {
+		cfNames[i] = cf_tempVector.at(i)->getName();
+		cfValues[i] = 0;
+		cfs[i] = cf_tempVector.at(i);
 	}
 
 
@@ -175,17 +244,28 @@ void CompositeFunction::finalizeInitialization(System *s)
 	for(int f=0; f<n_gfs; f++) {
 		string::size_type sPos=parsedExpression.find(gfNames[f]);
 		for( ; sPos!=string::npos; sPos=parsedExpression.find(gfNames[f],sPos+1)) {
+			string::size_type openPar = string::npos;
+			string::size_type closePar = string::npos;
+			if(matchFunctionCallAt(parsedExpression, sPos, gfNames[f].size(), openPar, closePar)) {
+				string inBetween = parsedExpression.substr(openPar+1,closePar-openPar-1);
+				NFutil::trim(inBetween);
+				if(inBetween.size()==0) {
+					parsedExpression.replace(openPar,closePar-openPar+1,"");
+				}
+			}
+		}
+	}
 
-			string::size_type openPar = parsedExpression.find_first_of('(',sPos);
-			string::size_type closePar = parsedExpression.find_first_of(')',sPos);
-			if(openPar!=string::npos && closePar!=string::npos) {
-				if(closePar>openPar) { //if we got here, we found a valid parenthesis to look at
-					string inBetween = parsedExpression.substr(openPar+1,closePar-openPar-1);
-					NFutil::trim(inBetween);
-
-					if(inBetween.size()==0) {
-						parsedExpression.replace(openPar,closePar-openPar+1,"");
-					}
+	for(int f=0; f<n_cfs; f++) {
+		string::size_type sPos=parsedExpression.find(cfNames[f]);
+		for( ; sPos!=string::npos; sPos=parsedExpression.find(cfNames[f],sPos+1)) {
+			string::size_type openPar = string::npos;
+			string::size_type closePar = string::npos;
+			if(matchFunctionCallAt(parsedExpression, sPos, cfNames[f].size(), openPar, closePar)) {
+				string inBetween = parsedExpression.substr(openPar+1,closePar-openPar-1);
+				NFutil::trim(inBetween);
+				if(inBetween.size()==0) {
+					parsedExpression.replace(openPar,closePar-openPar+1,"");
 				}
 			}
 		}
@@ -202,37 +282,34 @@ void CompositeFunction::finalizeInitialization(System *s)
 
 
 	for(int f=0; f<n_lfs; f++) {
-		string::size_type sPos=parsedExpression.find(lfs[f]->getName());
+		string::size_type sPos=parsedExpression.find(lfNames[f]);
 		for( ; sPos!=string::npos; sPos=parsedExpression.find(lfNames[f],sPos+1)) {
+			string::size_type openPar = string::npos;
+			string::size_type closePar = string::npos;
+			if(matchFunctionCallAt(parsedExpression, sPos, lfNames[f].size(), openPar, closePar)) {
+				string possibleArg = parsedExpression.substr(openPar+1,closePar-openPar-1);
+				NFutil::trim(possibleArg);
 
-			string::size_type openPar = parsedExpression.find_first_of('(',sPos);
-			string::size_type closePar = parsedExpression.find_first_of(')',sPos);
-			if(openPar!=string::npos && closePar!=string::npos) {
-				if(closePar>openPar) { //if we got here, we found a valid parenthesis to look at
-					string possibleArg = parsedExpression.substr(openPar+1,closePar-openPar-1);
-					NFutil::trim(possibleArg);
+				for(unsigned int a=0; a<n_args; a++) {
 
-					for(unsigned int a=0; a<n_args; a++) {
+					if(possibleArg==argNames[a]) {
 
-						if(possibleArg==argNames[a]) {
+						string identifier = "_"+argNames[a];
+						parsedExpression.replace(openPar,closePar-openPar+1,identifier);
 
-							string identifier = "_"+argNames[a];
-							parsedExpression.replace(openPar,closePar-openPar+1,identifier);
-
-							bool found = false;
-							for(unsigned int x=0; x<lfIndexValues.size(); x++) {
-								if(lfReferenceName.at(x)==(lfNames[f]+identifier)){
-									found=true;
-								}
+						bool found = false;
+						for(unsigned int x=0; x<lfIndexValues.size(); x++) {
+							if(lfReferenceName.at(x)==(lfNames[f]+identifier)){
+								found=true;
 							}
-							if(!found) {
-								lfIndexValues.push_back(f);
-								lfReferenceName.push_back(lfNames[f]+identifier);
-								lfScope.push_back(a);
-							}
-
-							break; //break cause we're done with this scope...
 						}
+						if(!found) {
+							lfIndexValues.push_back(f);
+							lfReferenceName.push_back(lfNames[f]+identifier);
+							lfScope.push_back(a);
+						}
+
+						break; //break cause we're done with this scope...
 					}
 				}
 			}
@@ -252,6 +329,58 @@ void CompositeFunction::finalizeInitialization(System *s)
 		this->refLfRefNames[i]=lfReferenceName.at(i);
 		this->refLfScopes[i] = lfScope.at(i);
 		this->refLfValues[i]=0;
+	}
+
+	// Bind argument-taking nested CompositeFunction calls (e.g. f(x) calling g(x)).
+	refCfs.clear();
+	for (CompositeFunction *argCf : argCf_tempVector) {
+		const string &cfName = argCf->getName();
+		const int expectedArgs = argCf->getNumOfArgs();
+		if (expectedArgs <= 0) continue;
+		string::size_type sPos = parsedExpression.find(cfName);
+		for (; sPos != string::npos; sPos = parsedExpression.find(cfName, sPos + 1)) {
+			string::size_type openPar = string::npos;
+			string::size_type closePar = string::npos;
+			if (!matchFunctionCallAt(parsedExpression, sPos, cfName.size(), openPar, closePar)) {
+				continue;
+			}
+			const string inside = parsedExpression.substr(openPar + 1, closePar - openPar - 1);
+			vector<int> callScopes;
+			string identifier;
+			bool argsValid = true;
+			size_t tokStart = 0;
+			while (tokStart <= inside.size()) {
+				const size_t comma = inside.find(',', tokStart);
+				string part = (comma == string::npos)
+					? inside.substr(tokStart)
+					: inside.substr(tokStart, comma - tokStart);
+				NFutil::trim(part);
+				int matchedScope = -1;
+				for (unsigned int a = 0; a < n_args; ++a) {
+					if (part == argNames[a]) {
+						matchedScope = static_cast<int>(a);
+						break;
+					}
+				}
+				if (matchedScope < 0) {
+					argsValid = false;
+					break;
+				}
+				callScopes.push_back(matchedScope);
+				identifier += "_" + argNames[matchedScope];
+				if (comma == string::npos) break;
+				tokStart = comma + 1;
+			}
+			if (argsValid && static_cast<int>(callScopes.size()) == expectedArgs) {
+				parsedExpression.replace(openPar, closePar - openPar + 1, identifier);
+				const string refName = cfName + identifier;
+				const bool exists = std::any_of(refCfs.begin(), refCfs.end(),
+					[&](const RefComposite &existing) { return existing.refName == refName; });
+				if (!exists) {
+					refCfs.push_back(RefComposite{argCf, refName, std::move(callScopes), 0.0});
+				}
+			}
+		}
 	}
 
 
@@ -359,10 +488,16 @@ void CompositeFunction::prepareForSimulation(System *s)
 		for(int f=0; f<n_gfs; f++) {
 			p->DefineVar(gfNames[f],&gfValues[f]);
 		}
+		for(int f=0; f<n_cfs; f++) {
+			p->DefineVar(cfNames[f],&cfValues[f]);
+		}
 
 		//Define local function variables here...
 		for(int f=0; f<this->n_refLfs; f++) {
 			p->DefineVar(refLfRefNames[f],&refLfValues[f]);
+		}
+		for(auto &ref : refCfs) {
+			p->DefineVar(ref.refName, &ref.value);
 		}
 
 		for(unsigned int i=0; i<n_params; i++) {
@@ -460,6 +595,16 @@ void CompositeFunction::addTypeIMoleculeDependency(MoleculeType *mt, const int *
 			lfs[refLfInds[r]]->setEvaluateComplexScope( true );
 		}
 	}
+	for (const auto &ref : refCfs) {
+		if (ref.cf != nullptr) {
+			vector<int> subScope;
+			subScope.reserve(ref.scopes.size());
+			for (int scIdx : ref.scopes) {
+				subScope.push_back(argScope[scIdx]);
+			}
+			ref.cf->addTypeIMoleculeDependency(mt, subScope.data());
+		}
+	}
 }
 
 
@@ -475,7 +620,36 @@ double CompositeFunction::evaluateOn(Molecule **molList, int *scope, int *curRea
 		gfValues[f]=FuncFactory::Eval(gfs[f]->p);
 	}
 
+	for(int f=0; f<n_cfs; f++) {
+		cfValues[f]=cfs[f]->evaluateOn(molList,scope,curReactantCounts,n_reactants);
+	}
+
 	//2 evaluate all local functions
+	if (!refCfs.empty()) {
+		if (molList != 0 && scope != 0) {
+			for (auto &ref : refCfs) {
+				vector<Molecule *> argMols;
+				vector<int> argScs;
+				argMols.reserve(ref.scopes.size());
+				argScs.reserve(ref.scopes.size());
+				for (int scIdx : ref.scopes) {
+					argMols.push_back(molList[scIdx]);
+					argScs.push_back(scope[scIdx]);
+				}
+				try {
+					ref.value = ref.cf->evaluateOn(argMols.data(), argScs.data(), curReactantCounts, n_reactants);
+				} catch (LocalFunctionException &lfe) {
+					if (!ref.scopes.empty()) lfe.setIndex(ref.scopes.front());
+					throw lfe;
+				}
+			}
+		} else {
+			cout<<"Error evaluating composite function: "<<name<<endl;
+			cout<<"This function depends on local functions, but you gave no molecules"<<endl;
+			cout<<"or scope when calling this function.  Time to quit."<<endl;
+			exit(1);
+		}
+	}
 	
 	if(n_lfs>0) {
 

@@ -1,0 +1,22 @@
+begin model
+begin molecule types
+  A(b,t~0~1)
+  B(a)
+end molecule types
+begin seed species
+  A(b,t~0) 100
+  A(b,t~1) 100
+  B(a) 200
+end seed species
+begin observables
+  Molecules AB1 A(b!+,t~1)
+  Molecules AB0 A(b!+,t~0)
+end observables
+begin energy patterns
+  A(b!1).B(a!1) -1
+end energy patterns
+begin reaction rules
+  A(b) + B(a) -> A(b!1).B(a!1) Arrhenius(0.5,0) exclude_reactants(1,A(t~1))
+end reaction rules
+end model
+writeXML()

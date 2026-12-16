@@ -1,0 +1,15 @@
+begin model
+begin molecule types
+  A(s~U~P)
+end molecule types
+begin seed species
+  A(s~U) 200
+end seed species
+begin observables
+  Molecules AP A(s~P)
+end observables
+begin reaction rules
+  A(s~U) <-> A(s~P) Arrhenius(0.5,1)
+end reaction rules
+end model
+writeXML()

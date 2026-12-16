@@ -1,0 +1,21 @@
+begin model
+begin molecule types
+  A(x,y)
+  B(a)
+  Z(s~0~1)
+end molecule types
+begin seed species
+  A(x!1,y!2).A(x!2,y!3).A(x!3,y!1) 10
+  A(x!1,y!2).B(a!1).B(a!2) 10
+  Z(s~0) 1
+end seed species
+begin observables
+  Molecules A_pair A().A()
+  Molecules AB A().B()
+  Molecules A_pair_once {MatchOnce}A().A()
+end observables
+begin reaction rules
+  Z(s~0) -> Z(s~1) 1e-9
+end reaction rules
+end model
+writeXML()

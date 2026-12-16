@@ -1,0 +1,22 @@
+begin model
+begin parameters
+  G -1
+end parameters
+begin molecule types
+  A(s~U~P,c)
+  C(a,a)
+end molecule types
+begin seed species
+  C(a!1,a!2).A(c!1,s~U).A(c!2,s~U) 100
+end seed species
+begin observables
+  Molecules AP A(s~P)
+end observables
+begin energy patterns
+  A(s~P) G
+end energy patterns
+begin reaction rules
+  {MatchOnce}C(a!1).A(c!1,s~U) -> C(a!1).A(c!1,s~P) Arrhenius(0.5,0)
+end reaction rules
+end model
+writeXML()

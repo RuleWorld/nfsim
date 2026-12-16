@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <functional>
 #include <iostream>
 #include <sstream>
 
@@ -21,6 +22,8 @@ int TemplateMolecule::TotalTemplateMoleculeCount=0;
 int TemplateMolecule::s_disjointIterCount = 0;
 bool TemplateMolecule::s_inDisjointMatch = false;
 std::unordered_set<std::pair<TemplateMolecule*, Molecule*>, PairHasher> TemplateMolecule::s_failedMatchCache;
+bool TemplateMolecule::s_skipConnectedTo = false;
+vector<Molecule *> *TemplateMolecule::s_componentClaimedMols = nullptr;
 const int TemplateMolecule::MAX_DISJOINT_ITER;
 
 bool TemplateMolecule::s_enumerating = false;
@@ -918,6 +921,121 @@ bool TemplateMolecule::compare(Molecule *m)
 	//return compare(m,0,0,false);
 }
 
+int TemplateMolecule::countMatches(Molecule *m, const list<Molecule *> *knownComplexMembers)
+{
+	if (m == nullptr || !m->isAlive() || m->getMoleculeType() != this->moleculeType) {
+		return 0;
+	}
+
+	// Fast path: single-molecule template with no connectedTo or bonds.
+	if (this->n_connectedTo == 0 && this->n_bonds == 0 && this->n_symComps == 0) {
+		return compare(m) ? 1 : 0;
+	}
+
+	vector<TemplateMolecule *> allTms;
+	TemplateMolecule::traverse(this, allTms, TemplateMolecule::FIND_ALL);
+	bool anyConnectedTo = false;
+	for (TemplateMolecule *tm : allTms) {
+		if (tm != nullptr && tm->getN_connectedTo() > 0) {
+			anyConnectedTo = true;
+			break;
+		}
+	}
+	if (!anyConnectedTo) {
+		return compare(m) ? 1 : 0;
+	}
+
+	// Partition the pattern into its bonded components (ignoring connectedTo edges).
+	vector<vector<TemplateMolecule *> > components;
+	std::unordered_set<TemplateMolecule *> visitedTms;
+	auto addComponentFrom = [&](TemplateMolecule *seed) {
+		vector<TemplateMolecule *> comp;
+		TemplateMolecule::traverse(seed, comp, TemplateMolecule::SKIP_CONNECTED_TO);
+		for (TemplateMolecule *tm : comp) visitedTms.insert(tm);
+		components.push_back(std::move(comp));
+	};
+	addComponentFrom(this);
+	for (TemplateMolecule *tm : allTms) {
+		if (tm == nullptr || visitedTms.count(tm) != 0) continue;
+		addComponentFrom(tm);
+	}
+	if (components.size() <= 1) {
+		return compare(m) ? 1 : 0;
+	}
+
+	struct SkipConnectedToGuard {
+		bool prevSkip;
+		vector<Molecule *> *prevClaimed;
+		SkipConnectedToGuard()
+			: prevSkip(TemplateMolecule::s_skipConnectedTo),
+			  prevClaimed(TemplateMolecule::s_componentClaimedMols) {
+			TemplateMolecule::s_skipConnectedTo = true;
+		}
+		~SkipConnectedToGuard() {
+			TemplateMolecule::s_skipConnectedTo = prevSkip;
+			TemplateMolecule::s_componentClaimedMols = prevClaimed;
+		}
+	} guard;
+
+	auto matchComponent = [](const vector<TemplateMolecule *> &comp,
+	                         Molecule *startMol,
+	                         vector<Molecule *> &claimed) -> bool {
+		claimed.clear();
+		if (startMol == nullptr || !startMol->isAlive() || startMol->isMatchedTo != 0) {
+			return false;
+		}
+		TemplateMolecule::s_componentClaimedMols = &claimed;
+		bool ok = comp[0]->compareImpl(startMol, 0, 0, true, 0);
+		TemplateMolecule::s_componentClaimedMols = nullptr;
+		if (!ok) {
+			for (Molecule *cm : claimed) cm->isMatchedTo = 0;
+			for (TemplateMolecule *tm : comp) tm->clearTemplateOnly();
+			claimed.clear();
+			return false;
+		}
+		return true;
+	};
+
+	vector<Molecule *> claimed0;
+	if (!matchComponent(components[0], m, claimed0)) {
+		return 0;
+	}
+
+	list<Molecule *> localComplexMols;
+	const list<Molecule *> *complexMolsPtr = knownComplexMembers;
+	if (complexMolsPtr == nullptr) {
+		System *sys = m->getMoleculeType()->getSystem();
+		if (sys != nullptr && sys->isUsingComplex() && m->getComplex() != nullptr) {
+			complexMolsPtr = &(m->getComplex()->complexMembers);
+		} else {
+			m->traverseBondedNeighborhood(localComplexMols, ReactionClass::NO_LIMIT);
+			complexMolsPtr = &localComplexMols;
+		}
+	}
+
+	int totalEmbeddings = 0;
+	std::function<void(size_t)> dfs = [&](size_t compIdx) {
+		if (compIdx == components.size()) {
+			++totalEmbeddings;
+			return;
+		}
+		const auto &comp = components[compIdx];
+		MoleculeType *targetType = comp[0]->getMoleculeType();
+		vector<Molecule *> claimed;
+		for (Molecule *cand : *complexMolsPtr) {
+			if (cand == nullptr || !cand->isAlive() || cand->isMatchedTo != 0) continue;
+			if (cand->getMoleculeType() != targetType) continue;
+			if (!matchComponent(comp, cand, claimed)) continue;
+			dfs(compIdx + 1);
+			for (Molecule *cm : claimed) cm->isMatchedTo = 0;
+		}
+	};
+	dfs(1);
+
+	for (Molecule *cm : claimed0) cm->isMatchedTo = 0;
+	return totalEmbeddings;
+}
+
 
 
 
@@ -1579,6 +1697,16 @@ void TemplateMolecule::mapMolecule(Molecule *m, MappingSet *ms, vector<MappingSe
 
 }
 
+// A failed nested connected-to match releases only the molecules that it (or
+// the matches below it) claimed: the ones in its candidate list, which held
+// no claim when the list was built.  Claims made by the outer matches stay,
+// so the outer match cannot hand the same molecule to two pattern molecules.
+static void releaseMatchesFrom(list <Molecule *> &molList) {
+	for(list<Molecule*>::iterator it=molList.begin(); it!=molList.end(); ++it) {
+		(*it)->isMatchedTo=0;
+	}
+}
+
 bool TemplateMolecule::checkConnectedMolecules(Molecule *m, ReactantContainer *rc, MappingSet *ms, bool holdMolClearToEnd, bool head) {
 	//Check connected-to molecules
 	if(n_connectedTo>0) {
@@ -1622,6 +1750,8 @@ bool TemplateMolecule::checkConnectedMolecules(Molecule *m, ReactantContainer *r
 						for(list<Molecule*>::iterator clrIt=clearList.begin(); clrIt!=clearList.end(); ++clrIt) {
 							(*clrIt)->isMatchedTo=0;
 						}
+					} else {
+						releaseMatchesFrom(molList);
 					}
 					return false;
 				}
@@ -1673,6 +1803,8 @@ bool TemplateMolecule::checkConnectedMolecules(Molecule *m, ReactantContainer *r
 					for(list<Molecule*>::iterator clrIt=clearList.begin(); clrIt!=clearList.end();++clrIt) {
 						(*clrIt)->isMatchedTo=0;
 					}
+				} else {
+					releaseMatchesFrom(molList);
 				}
 				return false;
 			}
@@ -1683,8 +1815,15 @@ bool TemplateMolecule::checkConnectedMolecules(Molecule *m, ReactantContainer *r
 			rc->removeMappingSet(lastMappingSets.at(lastMappingSets.size()-1)->getId());
 		}
 
-		for(molIter=molList.begin(); molIter!=molList.end(); molIter++) {
-			(*molIter)->isMatchedTo=0;
+		// Only the outermost disjoint match releases the molecules its
+		// connected-to templates claimed.  A nested match keeps them claimed so
+		// that a later connected-to template of an outer match cannot map the
+		// same molecule again (two pattern molecules must map to two distinct
+		// molecules); the outermost match clears them when it finishes.
+		if(head) {
+			for(molIter=molList.begin(); molIter!=molList.end(); molIter++) {
+				(*molIter)->isMatchedTo=0;
+			}
 		}
 		
 	}
@@ -1731,12 +1870,10 @@ bool TemplateMolecule::compareImpl(Molecule *m, ReactantContainer *rc, MappingSe
 {
 
 	// Track if we're in a nested disjoint match to prevent counter reset
-	bool head = false;
 	bool isRealHead = false;  // True only for the outermost disjoint pattern
 
-	if(this->n_connectedTo>0) {
+	if(!s_skipConnectedTo && this->n_connectedTo>0) {
 		holdMolClearToEnd = true;
-		head = true;
 		// Only set isRealHead if we're not already in a disjoint match
 		if(!s_inDisjointMatch) {
 			isRealHead = true;
@@ -1744,6 +1881,8 @@ bool TemplateMolecule::compareImpl(Molecule *m, ReactantContainer *rc, MappingSe
 			s_disjointIterCount = 0;
 			s_failedMatchCache.clear();
 		}
+	} else if(s_skipConnectedTo) {
+		holdMolClearToEnd = true;
 	}
 
 	// Local RAII-style guard to ensure s_inDisjointMatch is ALWAYS reset on exit
@@ -1796,6 +1935,9 @@ bool TemplateMolecule::compareImpl(Molecule *m, ReactantContainer *rc, MappingSe
 	//Good, good - everything matches so let's set our match molecule
 	matchMolecule = m;
 	m->isMatchedTo=this;
+	if(s_componentClaimedMols != nullptr) {
+		s_componentClaimedMols->push_back(m);
+	}
 
 	if(!checkBonds(m, rc, ms, holdMolClearToEnd)) {
 		clear(); return false;
@@ -1818,7 +1960,7 @@ bool TemplateMolecule::compareImpl(Molecule *m, ReactantContainer *rc, MappingSe
 
 	mapMolecule(m, ms, symmetricMappingSet);
 
-	if(!checkConnectedMolecules(m, rc, ms, holdMolClearToEnd, head)) {
+	if(!s_skipConnectedTo && !checkConnectedMolecules(m, rc, ms, holdMolClearToEnd, isRealHead)) {
 		clear(); return false;
 	}
 
@@ -1827,7 +1969,7 @@ bool TemplateMolecule::compareImpl(Molecule *m, ReactantContainer *rc, MappingSe
 
 
 	if(holdMolClearToEnd) {
-		if(head) {
+		if(isRealHead) {
 			// clear out anything that is dangling
 			list <Molecule *> molList;
 			list <Molecule *>::iterator molIter;

@@ -293,10 +293,18 @@ int MoleculesObservable::countMatches(const list <Molecule *> &members) const
 {
 	int total = 0;
 	for(int t=0; t<n_templates; t++) {
+		const bool isMatchOnce = (matchOnce && matchOnce[t]);
 		for(auto molIter=members.begin(); molIter!=members.end(); molIter++) {
-			if ( templateMolecules[t]->compare(*molIter) ) {
-				total += (*molIter)->getPopulation();
-				if(matchOnce && matchOnce[t]) break;
+			if (isMatchOnce) {
+				if ( templateMolecules[t]->compare(*molIter) ) {
+					total += (*molIter)->getPopulation();
+					break;
+				}
+			} else {
+				const int count = templateMolecules[t]->countMatches(*molIter, &members);
+				if (count > 0) {
+					total += count * (*molIter)->getPopulation();
+				}
 			}
 		}
 	}
@@ -360,9 +368,10 @@ int MoleculesObservable::isObservable(Molecule *m) const
 		//cout<< "\n"<< "\n"<< "\n";
 		//cout<<"starting!"<< "\n";
 
-		if ( templateMolecules[t]->compare(m) ) {
+		const int count = templateMolecules[t]->countMatches(m);
+		if ( count > 0 ) {
 			//cout<<"  adding one"<< "\n";
-			matches += m->getPopulation();
+			matches += count * m->getPopulation();
 			//return 1;
 		}
 		//else { cout<<"  nothing."<< "\n"; }
@@ -385,9 +394,7 @@ int MoleculesObservable::isObservable(Complex *c) const
 	for(int t=0; t<n_templates; t++) {
 		int localMatches = 0;
 		for(auto molIter=c->complexMembers.begin(); molIter!=c->complexMembers.end(); molIter++) {
-			if(templateMolecules[t]->compare(*molIter)) {
-				localMatches++;
-			}
+			localMatches += templateMolecules[t]->countMatches(*molIter, &(c->complexMembers));
 		}
 
 		if(relation[t] != NO_RELATION) {
@@ -518,12 +525,23 @@ int SpeciesObservable::isObservable(Complex *c) const
 
 		//Handle stoichiometric observables
 		else {
+			// The templates of one pattern (its equivalent-site permutations,
+			// #198) are consecutive and share a term group: count the matches of
+			// all of them, then test the condition once.
+			const bool grouped = ((int)termGroupIds.size() == n_templates);
+			int last = t;
+			if(grouped) {
+				while(last+1 < n_templates && termGroupIds[last+1] == termGroupIds[t]) last++;
+			}
 			int localMatches = 0;
-			for(c->molIter=c->complexMembers.begin(); c->molIter!=c->complexMembers.end();c->molIter++) {
-				if(templateMolecules[t]->compare(*(c->molIter)) ) {
-					localMatches++;
+			for(int k=t; k<=last; k++) {
+				for(c->molIter=c->complexMembers.begin(); c->molIter!=c->complexMembers.end();c->molIter++) {
+					if(templateMolecules[k]->compare(*(c->molIter)) ) {
+						localMatches++;
+					}
 				}
 			}
+			t = last;
 
 			// reset iterator to beginning
 			c->molIter = c->complexMembers.begin();

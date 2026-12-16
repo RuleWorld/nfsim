@@ -1579,6 +1579,16 @@ void TemplateMolecule::mapMolecule(Molecule *m, MappingSet *ms, vector<MappingSe
 
 }
 
+// A failed nested connected-to match releases only the molecules that it (or
+// the matches below it) claimed: the ones in its candidate list, which held
+// no claim when the list was built.  Claims made by the outer matches stay,
+// so the outer match cannot hand the same molecule to two pattern molecules.
+static void releaseMatchesFrom(list <Molecule *> &molList) {
+	for(list<Molecule*>::iterator it=molList.begin(); it!=molList.end(); ++it) {
+		(*it)->isMatchedTo=0;
+	}
+}
+
 bool TemplateMolecule::checkConnectedMolecules(Molecule *m, ReactantContainer *rc, MappingSet *ms, bool holdMolClearToEnd, bool head) {
 	//Check connected-to molecules
 	if(n_connectedTo>0) {
@@ -1622,6 +1632,8 @@ bool TemplateMolecule::checkConnectedMolecules(Molecule *m, ReactantContainer *r
 						for(list<Molecule*>::iterator clrIt=clearList.begin(); clrIt!=clearList.end(); ++clrIt) {
 							(*clrIt)->isMatchedTo=0;
 						}
+					} else {
+						releaseMatchesFrom(molList);
 					}
 					return false;
 				}
@@ -1673,6 +1685,8 @@ bool TemplateMolecule::checkConnectedMolecules(Molecule *m, ReactantContainer *r
 					for(list<Molecule*>::iterator clrIt=clearList.begin(); clrIt!=clearList.end();++clrIt) {
 						(*clrIt)->isMatchedTo=0;
 					}
+				} else {
+					releaseMatchesFrom(molList);
 				}
 				return false;
 			}
@@ -1683,8 +1697,15 @@ bool TemplateMolecule::checkConnectedMolecules(Molecule *m, ReactantContainer *r
 			rc->removeMappingSet(lastMappingSets.at(lastMappingSets.size()-1)->getId());
 		}
 
-		for(molIter=molList.begin(); molIter!=molList.end(); molIter++) {
-			(*molIter)->isMatchedTo=0;
+		// Only the outermost disjoint match releases the molecules its
+		// connected-to templates claimed.  A nested match keeps them claimed so
+		// that a later connected-to template of an outer match cannot map the
+		// same molecule again (two pattern molecules must map to two distinct
+		// molecules); the outermost match clears them when it finishes.
+		if(head) {
+			for(molIter=molList.begin(); molIter!=molList.end(); molIter++) {
+				(*molIter)->isMatchedTo=0;
+			}
 		}
 		
 	}
@@ -1731,12 +1752,10 @@ bool TemplateMolecule::compareImpl(Molecule *m, ReactantContainer *rc, MappingSe
 {
 
 	// Track if we're in a nested disjoint match to prevent counter reset
-	bool head = false;
 	bool isRealHead = false;  // True only for the outermost disjoint pattern
 
 	if(this->n_connectedTo>0) {
 		holdMolClearToEnd = true;
-		head = true;
 		// Only set isRealHead if we're not already in a disjoint match
 		if(!s_inDisjointMatch) {
 			isRealHead = true;
@@ -1818,7 +1837,7 @@ bool TemplateMolecule::compareImpl(Molecule *m, ReactantContainer *rc, MappingSe
 
 	mapMolecule(m, ms, symmetricMappingSet);
 
-	if(!checkConnectedMolecules(m, rc, ms, holdMolClearToEnd, head)) {
+	if(!checkConnectedMolecules(m, rc, ms, holdMolClearToEnd, isRealHead)) {
 		clear(); return false;
 	}
 
@@ -1827,7 +1846,7 @@ bool TemplateMolecule::compareImpl(Molecule *m, ReactantContainer *rc, MappingSe
 
 
 	if(holdMolClearToEnd) {
-		if(head) {
+		if(isRealHead) {
 			// clear out anything that is dangling
 			list <Molecule *> molList;
 			list <Molecule *>::iterator molIter;

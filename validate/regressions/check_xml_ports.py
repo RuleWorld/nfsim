@@ -1462,6 +1462,17 @@ with tempfile.TemporaryDirectory() as temporary:
     for fixture in ('issue195', 'issue195_molecule'):
         a1_free = final_mean(load(fixture), folder, fixture, 'A1_free', seeds=60)
         assert 29.0 < a1_free < 33.5, (fixture, a1_free)
+    # Two molecules of a disconnected reactant pattern must map to two distinct
+    # molecules (#194). X(r~u).A(p~u).A(q~u) needs two A's in the complex; the
+    # seed complex X.S.A holds one, so the rule must never fire (BNG2 finds no
+    # reaction). The nested connected-to match used to clear the claims of the
+    # whole complex, so the second A template took the A the first one held.
+    disjoint = load('issue194')
+    for seed in range(5):
+        _, log, data = run(disjoint, folder, 'issue194_{0}'.format(seed), extra=('-cb',), seed=123 + seed)
+        rows = [line.split() for line in data.splitlines() if line and not line.startswith('#')]
+        assert rows, log
+        assert all(float(row[1]) == 0 for row in rows), (seed, rows)
 
 
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
@@ -1483,3 +1494,4 @@ print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling,
       'ring opening, cooperativity equilibrium, and live RNF parameter updates (#183), and compartmental '
       'Michaelis-Menten volume scaling in default and -rm modes (RuleWorld/BNG3#1116).')
 print('XML regressions passed (#195): local functions reading a system observable refresh complexes without the local observable molecules.')
+print('XML regressions passed (#194): two molecules of a disconnected reactant pattern map to two distinct molecules.')

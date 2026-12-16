@@ -1560,6 +1560,29 @@ with tempfile.TemporaryDirectory() as temporary:
     a1_mean = sum(a1_vals) / len(a1_vals)
     assert 73.0 < a1_mean < 82.0, a1_mean
 
+    # TotalRate rules must not lose rate to null-event rejections (ring
+    # unbinding that fails '+' product molecularity, or 2-copy homodimer
+    # self-pairing) (#199).  At t=1 (rows[2] of -sim 2 -oSteps 4):
+    # - 10 linear dimers unbinding at TotalRate 5 among 90 rings: E[FreeA(1)] ~= 4.99
+    #   (master gave ~0.43 due to 90% null-event rejection).
+    # - 2 copies of C(b) binding at TotalRate 1: E[FreeC(1)] = 2*exp(-1) = 0.736
+    #   (master gave ~1.24 due to 50% self-pairing rejection).
+    totalrate_model = load('issue199')
+    free_a_vals, free_c_vals = [], []
+    for s_idx in range(100):
+        proc, log, data = run(totalrate_model, folder, f'issue199_{s_idx}',
+                              extra=('-cb',), seed=1 + s_idx)
+        assert proc.returncode == 0, log
+        header = next(line.lstrip('# ').split() for line in data.splitlines() if line.startswith('#'))
+        rows = [line.split() for line in data.splitlines() if line and not line.startswith('#')]
+        assert len(rows) >= 3, rows
+        free_a_vals.append(float(rows[2][header.index('FreeA')]))
+        free_c_vals.append(float(rows[2][header.index('FreeC')]))
+    free_a_mean = sum(free_a_vals) / len(free_a_vals)
+    free_c_mean = sum(free_c_vals) / len(free_c_vals)
+    assert 4.0 < free_a_mean < 6.0, free_a_mean
+    assert 0.50 < free_c_mean < 0.98, free_c_mean
+
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
       'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '
@@ -1586,3 +1609,4 @@ print('XML regressions passed (#202): Arrhenius rate laws without energy pattern
 print('XML regressions passed (#201): moving a population molecule moves one copy.')
 print('XML regressions passed (#197): disconnected Molecules observables count every embedding.')
 print('XML regressions passed (#200): nested composite local function calls resolve cleanly.')
+print('XML regressions passed (#199): TotalRate rules sample valid matches without null-event thinning.')

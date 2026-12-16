@@ -1510,6 +1510,14 @@ with tempfile.TemporaryDirectory() as temporary:
     for row in rows:
         values = {name: float(row[header.index(name)]) for name in ('Q2', 'Q1', 'P2', 'C2')}
         assert values == {'Q2': 7, 'Q1': 10, 'P2': 7, 'C2': 4}, (values, log)
+    # Arrhenius rate laws without any energy patterns run with dG = 0
+    # (k = exp(-Ea0)) instead of failing to load (#202). BNG2 ODE for
+    # A(s~U) <-> A(s~P) Arrhenius(0.5,1) from 200 A(s~U): AP(2) = 77.0.
+    no_patterns = load('issue202')
+    proc, log, _ = run(no_patterns, folder, 'issue202_load')
+    assert proc.returncode == 0, log
+    ap = final_mean(no_patterns, folder, 'issue202', 'AP', seeds=40)
+    assert 71.0 < ap < 83.0, ap
 
 
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
@@ -1534,3 +1542,4 @@ print('XML regressions passed (#195): local functions reading a system observabl
 print('XML regressions passed (#194): two molecules of a disconnected reactant pattern map to two distinct molecules.')
 print('XML regressions passed (#196): Arrhenius expansion keeps exclude_reactants and {MatchOnce}.')
 print('XML regressions passed (#198): Species count conditions count every match of equivalent sites.')
+print('XML regressions passed (#202): Arrhenius rate laws without energy patterns.')

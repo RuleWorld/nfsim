@@ -94,6 +94,11 @@ namespace NFcore
 			void straightSubtract( int n_matches );
 
 			int getCount() const { return (int)count; };
+			/* bngsim: whether a local function reads this count outside its
+			 * argument, or through a composite rate law that reads it beside a
+			 * global function or table (System::refreshDirtyGlobalLocalFunctions). */
+			bool isReadByLocalFunction() const { return readByLocalFunction; }
+			void markReadByLocalFunction() { readByLocalFunction = true; }
 			string getName() const { return obsName; };
 			int getType() const { return type; };
 
@@ -151,6 +156,10 @@ namespace NFcore
 			int type;
 			double count;
 			System *system;
+			/* bngsim: only a change to such a count can change a local
+			 * function's cached value. A count only a global function reads
+			 * changes no local function's value unless a composite reads both. */
+			bool readByLocalFunction;
 
 
 			int n_templates;

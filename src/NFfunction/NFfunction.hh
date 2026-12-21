@@ -205,6 +205,13 @@ namespace NFcore {
 			void setInterpolationMethod(const string& method);
 			void setCtrName(const string& name);
 			void addCounterPointer(double *count);
+			/* bngsim: the observable a table is counted by
+			 * (Observable::addReferenceToGlobalFunction). */
+			void setCounterObservable(Observable *o) { ctrObservable = o; }
+			/* bngsim: flag the observables this function reads, and the one its
+			 * table is counted by, as read by a local function, for a composite
+			 * rate law that reads both (CompositeFunction::addTypeIMoleculeDependency). */
+			void markObservablesReadByLocalFunction(System *s);
 			void setCounterFromTime(System *s);
 			void setCounterFromParameter(System *s, string paramName);
 			void addSystemPointer(System *s);
@@ -240,6 +247,7 @@ namespace NFcore {
 			int currInd;
 			int dataLen;
 			double *counter;
+			Observable *ctrObservable = nullptr;  // bngsim
 			vector <vector <double> > data;
 			string filePath;
 			string counterParamName;
@@ -329,6 +337,11 @@ namespace NFcore {
 			// True when this function reads a system observable outside its
 			// argument. Such values must be refreshed when that observable moves.
 			bool dependsOnGlobalObservable() const { return readsGlobalObservable; }
+			/* bngsim: a composite rate law that reads this function beside a
+			 * global function, or a table whose counter can change, caches a
+			 * value that changes with them; refreshing this function refreshes
+			 * that value (CompositeFunction::addTypeIMoleculeDependency). */
+			void markDependsOnGlobalObservable() { readsGlobalObservable = true; }
 			// Re-evaluate this function on every type-II molecule so cached
 			// values follow any system observable they read.
 			void refreshTypeIIValues();
@@ -433,6 +446,27 @@ namespace NFcore {
 				/* argScope[a] is the scope (LocalFunction::SPECIES or MOLECULE) the
 				 * rule reads argument a with. */
 				void addTypeIMoleculeDependency(MoleculeType *mt, const int *argScope);
+				/* bngsim: whether the value can change with no reaction on the
+				 * molecule, as it reads a count through a global function or a
+				 * table counter, here or in a function it calls. */
+				bool readsChangingGlobal() const;
+				/* bngsim: mark the local functions it reads, here and in the
+				 * functions it calls with arguments, for the refresh; false if
+				 * there are none. */
+				bool markLocalFunctionsForRefresh();
+				/* bngsim: mark the counts it reads outside its arguments, here and
+				 * in the functions it calls, as read by a local function. */
+				void markCountsReadForRefresh(System *s);
+				/* bngsim: whether it reads a local function, here or in a
+				 * function it calls with arguments, the calls that
+				 * markLocalFunctionsForRefresh follows.  A function called with
+				 * no arguments has no molecule to evaluate one on. */
+				bool readsLocalFunction() const;
+				/* bngsim: throw if a call chain from this function comes back to
+				 * a function on it; path holds the functions above this one, and
+				 * checked the functions whose calls are known to end. */
+				void refuseCallCycle(vector <const CompositeFunction *> &path,
+						set <const CompositeFunction *> &checked) const;
 
 				// AS-2021
 				void fileUpdate();
@@ -442,6 +476,9 @@ namespace NFcore {
 				void enableInlineDependency(const vector<double> &xs, const vector<double> &ys, const string& method="linear");
 				void setInterpolationMethod(const string& method);
 				void setCtrName(const string& name);
+				/* bngsim: the observable a table is counted by
+				 * (Observable::addReferenceToCompositeFunction). */
+				void setCounterObservable(Observable *o) { ctrObservable = o; }
 				void addCounterPointer(double *count);
 				void addFunctionPointer(GlobalFunction *f);
 				void setCounterFromTime(System *s);
@@ -517,6 +554,11 @@ namespace NFcore {
 				int currInd;
 				int dataLen;
 				double *counter;
+				Observable *ctrObservable = nullptr;  // bngsim
+				/* bngsim: set where this rate reads a count beside its local
+				 * functions (addTypeIMoleculeDependency): evaluateOn then notes
+				 * the value it takes (System::noteGlobalLocalFunctionEvaluated). */
+				System *notesEvaluationTo = nullptr;
 				vector <vector <double> > data;
 				string filePath;
 				string counterParamName;

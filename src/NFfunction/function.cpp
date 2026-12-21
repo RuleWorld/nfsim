@@ -402,3 +402,14 @@ void StateCounter::add(Molecule *m) {
 		value+=m->getComponentState(stateIndex);
 	}
 }
+
+
+// bngsim: see NFfunction.hh.
+void GlobalFunction::markObservablesReadByLocalFunction(System *s) {
+	for (unsigned int vr = 0; vr < n_varRefs; vr++) {
+		if (varRefTypes[vr] != "Observable") continue;
+		Observable *obs = s->getObservableByName(varRefNames[vr]);
+		if (obs) obs->markReadByLocalFunction();
+	}
+	if (ctrObservable) ctrObservable->markReadByLocalFunction();
+}

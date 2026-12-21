@@ -203,10 +203,12 @@ MoleculeCreator::map_molecule()
 			{
 				if ( found_mol != NULL )
 				{
-					cerr << "!! While initializing MoleculeCreator: found multiple populations that match template!\n"
-					     << "Not sure what to do... Quitting." << endl;
-					exit(1);
-
+					// bngsim: throw, where exit(1) ended the embedding process.
+					const string msg = "!! While initializing MoleculeCreator: a rule makes a molecule of"
+						" population type " + molecule_type->getName() + ", and more than one seed"
+						" species of that type matches what it makes.";
+					cerr << msg << endl;
+					throw std::runtime_error( msg );
 				}
 				// save this molecule pointer
 				found_mol = mol;
@@ -216,10 +218,14 @@ MoleculeCreator::map_molecule()
 
 	if ( found_mol == NULL )
 	{
-		cerr << "!! While initializing MoleculeCreator: could not find molecule matching template!\n"
-			 << "(HINT: Try adding the molecule to seed species block in model file.)\n"
-		     << "Not sure what to do... Quitting." << endl;
-		exit(1);
+		// bngsim: a population the seed species do not list starts at 0, as
+		// in BioNetGen's network, where upstream exited and asked for a seed
+		// species of count 0. Made here, before the system is prepared, as
+		// the seed species block makes one. A population type has no
+		// components (the reader refuses one that has), so there are no
+		// states to set.
+		found_mol = molecule_type->genDefaultMolecule( compartment );
+		found_mol->setPopulation( 0 );
 	}
 
 	return found_mol;

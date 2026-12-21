@@ -2,11 +2,67 @@
 
 
 #include "reaction.hh"
+#include <stdexcept>
+#include <sstream>
+#include <iomanip>
 
 
 
 using namespace std;
 using namespace NFcore;
+
+
+static string negativeRateFactorRefusal(double value, const string &rule,
+		CompositeFunction *cf, System *system)
+{
+	std::ostringstream msg;
+	msg << std::setprecision(17) << "ReactionRule " << rule << " has rate law "
+	    << (cf != 0 ? cf->getName() : string("?")) << " = " << value
+	    << " on one of its reactants";
+	if (system != 0) msg << " at time " << system->getCurrentTime();
+	msg << ", and a rate cannot be negative.";
+	return msg.str();
+}
+
+static string negativeRateFactorIn(ReactantTree *tree, double baseRate,
+		const string &rule, CompositeFunction *cf, System *system)
+{
+	for (int i = 0; i < tree->size(); i++) {
+		double value = tree->getRateFactor(i);
+		if (value * baseRate < 0)
+			return negativeRateFactorRefusal(value, rule, cf, system);
+	}
+	return "";
+}
+
+void DORRxnClass::notePendingNegativeRateFactor()
+{
+	if (!negativeRateFactorPending && system != 0)
+		system->notePendingNegativeRateFactor(this);
+	negativeRateFactorPending = true;
+}
+
+string DORRxnClass::takePendingNegativeRateFactors()
+{
+	if (!negativeRateFactorPending) return "";
+	negativeRateFactorPending = false;
+	return negativeRateFactorIn(reactantTree, baseRate, name, cf, system);
+}
+
+void DOR2RxnClass::notePendingNegativeRateFactor()
+{
+	if (!negativeRateFactorPending && system != 0)
+		system->notePendingNegativeRateFactor(this);
+	negativeRateFactorPending = true;
+}
+
+string DOR2RxnClass::takePendingNegativeRateFactors()
+{
+	if (!negativeRateFactorPending) return "";
+	negativeRateFactorPending = false;
+	string why = negativeRateFactorIn(reactantTree1, baseRate, name, cf1, system);
+	return why.empty() ? negativeRateFactorIn(reactantTree2, baseRate, name, cf2, system) : why;
+}
 
 
 // The mapping a local function of species scope is read at: the head's.  The
@@ -60,6 +116,17 @@ DORRxnClass::DORRxnClass(
 		vector <string> &lfArgumentPointerNameList, System *s) :
 	ReactionClass(name,baseRate,baseRateName,transformationSet,s)
 {
+	// bngsim: the rule keeps a rate for each molecule and takes it again only
+	// when a local function the rate law reads is evaluated on that molecule.
+	// Since v2.0.2 a rate law can take the molecule as the argument of a
+	// function it calls and read no local function at all (hh(x) with
+	// hh(x) = k*2*g()), and then no count or parameter change ever reached
+	// the rate: AB at t = 10 was 49.8 where the network gives 55.5.  Checked
+	// before anything is allocated, as a throw here runs no destructor.
+	if(!function->readsLocalFunction()) {
+		throw std::runtime_error("DORRxnClass " + name + ": the rate law takes the tagged molecule as an argument but reads no local function, so its rate on a molecule would never be updated");
+	}
+
 	vector <TemplateMolecule *> dorMolecules;
 
 	//////////////////////////////////////////////////////////////////////////////////////////
@@ -509,6 +576,7 @@ double DORRxnClass::evaluateLocalFunctions(MappingSet *ms)
 	endloop:
 	delete [] reactantCounts;
 
+	if (value * baseRate < 0) notePendingNegativeRateFactor();
 	return value;
 
 
@@ -640,14 +708,35 @@ void DORRxnClass::pickMappingSets(double randNumber) const
 		if(i!=(unsigned)DORreactantIndex) {
 			if ( isPopulationType[i] ) {
 				reactantLists[i]->pickRandomFromPopulation(mappingSet[i], system->getRNG());
+			} else if (contextCountsPerComplex[i]) {
+				// bngsim: once per complex, as getCorrectedReactantCount() counts it
+				pickOncePerComplex(reactantLists[i], mappingSet[i], system);
 			} else {
 				reactantLists[i]->pickRandom(mappingSet[i], system->getRNG());
 			}
-			rateFactorMultiplier*=getReactantCount(i);
+			// bngsim: the count update_a() multiplies a by.  randNumber is drawn
+			// on [0, a), and the tree is searched for the leaf where its running
+			// sum of rate factors times this multiplier passes randNumber.  With
+			// the uncorrected count, a reactant the rule does not change counted
+			// once per complex (RuleWorld/nfsim#156) made the multiplier m times
+			// too large where each complex holds m matches, so only the first
+			// 1/m of the tree's weight could be drawn: the total rate was right,
+			// but the rule fired on the wrong molecules.
+			rateFactorMultiplier*=getCorrectedReactantCount(i);
 		}
 	}
 
 	if(randNumber<0) randNumber = system->getRNG().random(this->a);
+	if (contextCountsPerComplex[DORreactantIndex]
+			&& countDistinctComplexes(reactantTree, system) < reactantTree->size()) {
+		// bngsim: update_a() sums one rate factor per complex for a tagged
+		// reactant the rule does not change, so randNumber / the multiplier lies
+		// on [0, that sum), and a search of the whole tree, whose sum is larger,
+		// could reach only its first part.  Draw on the per-complex terms.
+		mappingSet[DORreactantIndex] =
+				pickFromTreeOncePerComplex(reactantTree, randNumber / rateFactorMultiplier);
+		return;
+	}
 	reactantTree->pickReactantFromValue(mappingSet[DORreactantIndex],randNumber,rateFactorMultiplier);
 
 	//mappingSet[DORreactantIndex]->printDetails();
@@ -1676,6 +1765,12 @@ DOR2RxnClass::DOR2RxnClass(
 		System *s
 	) : ReactionClass(name,baseRate,baseRateName,transformationSet,s)
 {
+	// bngsim: as in DORRxnClass, a factor that reads no local function would
+	// never be updated on a molecule.
+	if(!function1->readsLocalFunction() || !function2->readsLocalFunction()) {
+		throw std::runtime_error("DOR2RxnClass " + name + ": a factor of the rate law takes a tagged molecule as an argument but reads no local function, so its rate on a molecule would never be updated");
+	}
+
 	//////////////////////////////////////////////////////////////////////////////////////////
 	//Step 1: Find the DOR reactants, and make sure there are exactly 2.  DOR reactants
 	//can be found because they have a LocalFunctionPointer Transformation that keeps
@@ -2176,6 +2271,7 @@ double DOR2RxnClass::evaluateLocalFunctions1(MappingSet *ms)
 	double value = cf1->evaluateOn(argMappedMolecule1, argScope1, reactantCounts, n_reactants);
 
 	delete [] reactantCounts;
+	if (value * baseRate < 0) notePendingNegativeRateFactor();
 	return value;
 }
 
@@ -2208,6 +2304,7 @@ double DOR2RxnClass::evaluateLocalFunctions2(MappingSet *ms)
 	double value = cf2->evaluateOn(argMappedMolecule2, argScope2, reactantCounts, n_reactants);
 
 	delete [] reactantCounts;
+	if (value * baseRate < 0) notePendingNegativeRateFactor();
 	return value;
 }
 
@@ -2346,6 +2443,9 @@ void DOR2RxnClass::pickMappingSets(double randNumber) const
 		if( i!=(unsigned)DORreactantIndex1 && i!=(unsigned)DORreactantIndex2) {
 			if ( isPopulationType[i] ) {
 				reactantLists[i]->pickRandomFromPopulation(mappingSet[i], system->getRNG());
+			} else if (contextCountsPerComplex[i]) {
+				// bngsim: once per complex, as getCorrectedReactantCount() counts it
+				pickOncePerComplex(reactantLists[i], mappingSet[i], system);
 			} else {
 				reactantLists[i]->pickRandom(mappingSet[i], system->getRNG());
 			}
@@ -2353,11 +2453,25 @@ void DOR2RxnClass::pickMappingSets(double randNumber) const
 		}
 	}
 
-	double randNumber1 = system->getRNG().random( reactantTree1->getRateFactorSum() );
-	reactantTree1->pickReactantFromValue( mappingSet[DORreactantIndex1], randNumber1, 1.0);
+	// bngsim: a tagged reactant the rule does not change is summed once per
+	// complex in update_a(), so it is drawn on those terms.
+	if (contextCountsPerComplex[DORreactantIndex1]
+			&& countDistinctComplexes(reactantTree1, system) < reactantTree1->size()) {
+		double value = system->getRNG().random(perComplexRateFactorSum(reactantTree1));
+		mappingSet[DORreactantIndex1] = pickFromTreeOncePerComplex(reactantTree1, value);
+	} else {
+		double randNumber1 = system->getRNG().random( reactantTree1->getRateFactorSum() );
+		reactantTree1->pickReactantFromValue( mappingSet[DORreactantIndex1], randNumber1, 1.0);
+	}
 
-	double randNumber2 = system->getRNG().random( reactantTree2->getRateFactorSum() );
-	reactantTree2->pickReactantFromValue( mappingSet[DORreactantIndex2], randNumber2, 1.0);
+	if (contextCountsPerComplex[DORreactantIndex2]
+			&& countDistinctComplexes(reactantTree2, system) < reactantTree2->size()) {
+		double value = system->getRNG().random(perComplexRateFactorSum(reactantTree2));
+		mappingSet[DORreactantIndex2] = pickFromTreeOncePerComplex(reactantTree2, value);
+	} else {
+		double randNumber2 = system->getRNG().random( reactantTree2->getRateFactorSum() );
+		reactantTree2->pickReactantFromValue( mappingSet[DORreactantIndex2], randNumber2, 1.0);
+	}
 
 }
 

@@ -7,6 +7,10 @@ ReactantList::ReactantList(unsigned int reactantIndex, TransformationSet *ts,
 		unsigned int init_capacity, System *system)
 {
 	this->anyMultiMoleculeComplex = false;
+	this->distinctAtTopologyGen = 0;
+	this->rootType = 0;
+	if (ts != 0 && ts->getTemplateMolecule(reactantIndex) != 0)
+		this->rootType = ts->getTemplateMolecule(reactantIndex)->getMoleculeType();
 	this->mutationGen = 1;
 	this->cachedDistinctComplexCount = -1;
 	this->cachedDistinctComplexMutationGen = 0;
@@ -270,4 +274,27 @@ void ReactantList::printDetails() const
 		mappingSets[i]->printDetails();
 	}
 	cout<<endl;
+}
+
+void ReactantList::markMayShareComplexes()
+{
+	// with a System, mayShareComplexes() sees each merge that matters itself
+	if (system == 0) anyMultiMoleculeComplex = true;
+}
+
+bool ReactantList::mayShareComplexes() const
+{
+	if (anyMultiMoleculeComplex) return true;
+	if (system == 0) return false;
+	uint64_t mergedAt = rootType != 0
+		? rootType->getLastMergeTopologyGeneration()
+		: system->getComplexTopologyGeneration();
+	return mergedAt > distinctAtTopologyGen;
+}
+
+void ReactantList::noteDistinctComplexes(uint64_t topoGen)
+{
+	if (system == 0) return;
+	anyMultiMoleculeComplex = false;
+	distinctAtTopologyGen = topoGen;
 }

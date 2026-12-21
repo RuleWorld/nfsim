@@ -134,6 +134,21 @@ bool isEnergyPattern1HopAcyclicForCenter(
                 if (reason) *reason = "bond/unbound constraint on non-center neighbor molecule";
                 return false;
             }
+            // bngsim: C(a!1,y~P) asks for y in state P and free.  A
+            // neighbor's sites reach the expanded rule only as partner
+            // states, which keep the state and drop "free", so the pattern
+            // was counted with y bound as well.  parseEnergyPatterns() has
+            // already dropped "free" on a site nothing can bind.
+            if (comp.isUnbound) {
+                if (reason) {
+                    *reason = "site " + mol.typeName + "." + comp.name +
+                        " on a molecule next to the reaction center has a state "
+                        "and is written unbound; the expansion can keep the state "
+                        "but not the unbound requirement (write " + comp.name +
+                        "~" + comp.stateConstraint + "!? if a bond there does not matter)";
+                }
+                return false;
+            }
         }
     }
     return true;
@@ -148,6 +163,44 @@ void requireEnergyPattern1HopAcyclicForCenter(
         throw std::runtime_error(
             "Energy rule expansion cannot represent energy pattern '" +
             ep.id + "' (" + reason + ")");
+    }
+}
+
+// bngsim: an energy pattern whose molecules are not all joined by its own
+// bonds (B().C(), or A(b!+).B(a!+)) matches wherever its molecules share a
+// complex.  A binding that joins two complexes, or an unbinding that splits
+// one, changes its count whether or not the pattern names the sites that
+// bind, but findRelevantPatternsForBinding() picks patterns by the sites they
+// name, so ΔG left it out and the rates came out wrong with no error.
+// Refuse such a pattern for every binding rule.
+void requireEnergyPatternsConnectedForBinding(
+    const std::vector<EnergyPatternInfo> &patterns) {
+    for (const auto &ep : patterns) {
+        const std::size_t nMols = ep.molecules.size();
+        if (nMols <= 1) continue;
+        std::vector<std::size_t> root(nMols);
+        for (std::size_t mi = 0; mi < nMols; ++mi) root[mi] = mi;
+        auto findRoot = [&root](std::size_t mi) {
+            while (root[mi] != mi) mi = root[mi] = root[root[mi]];
+            return mi;
+        };
+        for (const auto &b : ep.bonds) {
+            if (b.mol1 < 0 || b.mol2 < 0 ||
+                static_cast<std::size_t>(b.mol1) >= nMols ||
+                static_cast<std::size_t>(b.mol2) >= nMols) continue;
+            root[findRoot(static_cast<std::size_t>(b.mol1))] =
+                findRoot(static_cast<std::size_t>(b.mol2));
+        }
+        const std::size_t first = findRoot(0);
+        for (std::size_t mi = 1; mi < nMols; ++mi) {
+            if (findRoot(mi) != first) {
+                throw std::runtime_error(
+                    "Energy rule expansion cannot represent energy pattern '" +
+                    ep.id + "' (molecules not all joined by bonds, which the "
+                    "expansion cannot count for a binding rule; NFsim refuses "
+                    "such a pattern for every binding rule in the model)");
+            }
+        }
     }
 }
 
@@ -309,7 +362,10 @@ void extractMoleculeContextConditions(
                     }
                 }
                 out.push_back(std::move(bc));
-            } else if (comp.isUnbound && !isCenter) {
+            } else if (comp.isUnbound && (!isCenter || centerIsStateChange)) {
+                // bngsim: for a state change, a pattern that writes the
+                // changing site unbound (A(y~P)) holds only while the site is
+                // free; dropping this counted it on a bound site too.
                 ContextCondition uc;
                 uc.kind = ContextCondition::Kind::Unbound;
                 uc.molType = mol.typeName;
@@ -547,6 +603,12 @@ bool EnergyFunction::getBindingContext(
     context.basePatternIndices.clear();
 
     if (molType1 == molType2) return false;
+    // bngsim: expandBindingRule() refuses a pattern this cannot represent.
+    try {
+        requireEnergyPatternsConnectedForBinding(patterns);
+    } catch (const std::runtime_error &) {
+        return false;
+    }
 
     vector<int> relevant;
     findRelevantPatternsForBinding(molType1, bindSite1, molType2, bindSite2, relevant);
@@ -730,6 +792,7 @@ vector<ExpandedRuleInfo> EnergyFunction::expandBindingRule(
     const string &runtimeSite2
 ) const {
     vector<ExpandedRuleInfo> expanded;
+    requireEnergyPatternsConnectedForBinding(patterns);
 
     vector<int> relevant;
     findRelevantPatternsForBinding(molType1, bindSite1, molType2, bindSite2, relevant);
@@ -817,6 +880,29 @@ vector<ExpandedRuleInfo> EnergyFunction::expandBindingRule(
             }
         }
 
+        // bngsim: a pattern that also writes the binding site free or !+
+        // (B(a!1,a), L(r!1,r!+)) matches the binding through that copy of
+        // the site as well, but the embeddings below are tried only when no
+        // explicit bond matched, so its change in count was left out of ΔG
+        // with no error.
+        if (matchedExplicitBond) {
+            for (const auto &mol : ep.molecules) {
+                for (const auto &comp : mol.components) {
+                    const bool isBindSite =
+                        (mol.typeName == molType1 && comp.name == bindSite1) ||
+                        (mol.typeName == molType2 && comp.name == bindSite2);
+                    if (isBindSite && (comp.isUnbound || comp.isWildcardBound)) {
+                        throw std::runtime_error(
+                            "Energy rule expansion cannot represent energy pattern '" +
+                            ep.id + "' for Arrhenius rule '" + rxnName + "' (it writes " +
+                            mol.typeName + "." + comp.name + " both with the rule's bond and " +
+                            (comp.isUnbound ? "free" : "bound to anything") +
+                            "; the expansion counts only the first)");
+                    }
+                }
+            }
+        }
+
         // 2. Wildcard-bond (!+) and explicitly unbound (A(b)) single-site embeddings
         if (!matchedExplicitBond) {
             auto trySiteReactant = [&](int reactantIdx, const string &mtName,
@@ -891,6 +977,19 @@ vector<ExpandedRuleInfo> EnergyFunction::expandBindingRule(
             }
             emb.requiredMask |= (std::uint64_t(1) << idx);
         }
+    }
+
+    // bngsim: when both ends of the bond are one site of one molecule type
+    // (A(a) + A(a)), a context condition on one end has a mirror on the
+    // other.  A pair that meets it on one end only matches both mirrored
+    // variants, one orientation each, and bound and unbound at twice the
+    // rate with no error.
+    if (molType1 == molType2 && bindSite1 == bindSite2 && !conditions.empty()) {
+        throw std::runtime_error(
+            "Arrhenius rule '" + rxnName + "' joins or separates two molecules of type " +
+            molType1 + " at site " + bindSite1 + ", and its energy patterns give "
+            "the binding a context; the expansion would count a pair that meets "
+            "the context on one end twice");
     }
 
     if (conditions.empty()) {

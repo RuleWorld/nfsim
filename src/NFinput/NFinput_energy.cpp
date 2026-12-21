@@ -444,6 +444,44 @@ void parseEnergyBonds(
 
 } // namespace
 
+static void collectSitesThatCanBind(
+    TiXmlElement *el,
+    const string &molName,
+    map<string, pair<string, string> > &siteById,
+    set<string> &bondSiteIds,
+    set<pair<string, string> > &canBind)
+{
+    for (TiXmlElement *c = el->FirstChildElement(); c != 0; c = c->NextSiblingElement()) {
+        const string tag = c->Value() ? c->Value() : "";
+        string childMol = molName;
+        if (tag == "Molecule") childMol = c->Attribute("name") ? c->Attribute("name") : "";
+        if (tag == "Component" && !molName.empty() && c->Attribute("name")) {
+            const pair<string, string> site(molName, c->Attribute("name"));
+            if (c->Attribute("id")) siteById[c->Attribute("id")] = site;
+            const string numBonds = c->Attribute("numberOfBonds") ? c->Attribute("numberOfBonds") : "";
+            if (!numBonds.empty() && numBonds != "0" && numBonds != "?") canBind.insert(site);
+        }
+        if (tag == "Bond" || tag == "AddBond" || tag == "DeleteBond") {
+            if (c->Attribute("site1")) bondSiteIds.insert(c->Attribute("site1"));
+            if (c->Attribute("site2")) bondSiteIds.insert(c->Attribute("site2"));
+        }
+        collectSitesThatCanBind(c, childMol, siteById, bondSiteIds, canBind);
+    }
+}
+
+set<pair<string, string> > sitesThatCanBind(TiXmlElement *pModel)
+{
+    map<string, pair<string, string> > siteById;
+    set<string> bondSiteIds;
+    set<pair<string, string> > canBind;
+    if (pModel) collectSitesThatCanBind(pModel, "", siteById, bondSiteIds, canBind);
+    for (const auto &id : bondSiteIds) {
+        auto found = siteById.find(id);
+        if (found != siteById.end()) canBind.insert(found->second);
+    }
+    return canBind;
+}
+
 /*
  * Parse <ListOfEnergyPatterns> from the XML model element.
  */
@@ -468,6 +506,7 @@ bool parseEnergyPatterns(
     if (parameter.find("phi") != parameter.end())
         phi = parameter.find("phi")->second;
     EnergyFunction *ef = new EnergyFunction(phi, RT);
+    const set<pair<string, string> > canBind = sitesThatCanBind(pModel);
 
     TiXmlElement *pEP;
     for (pEP = pList->FirstChildElement("EnergyPattern");
@@ -519,6 +558,14 @@ bool parseEnergyPatterns(
             ? pPattern->FirstChildElement("ListOfBonds")
             : pEP->FirstChildElement("ListOfBonds");
         parseEnergyBonds(pListOfBonds, epInfo, compIdMap);
+
+        // bngsim: "free" on a site nothing can bind always holds; drop it, so
+        // that a state written on such a site (y~P, which BioNetGen writes as
+        // free) next to the reaction center asks for the state alone.
+        for (auto &mol : epInfo.molecules)
+            for (auto &comp : mol.components)
+                if (comp.isUnbound && canBind.count(make_pair(mol.typeName, comp.name)) == 0)
+                    comp.isUnbound = false;
 
         ef->addEnergyPattern(epInfo);
     }
@@ -585,6 +632,31 @@ bool createExpandedBindingReactions(
             return mt->isEquivalentComponent(site);
         }
     };
+
+    // bngsim: a binding of a site to the same site of the same type, where
+    // the type has that site more than once (A(a,a) + A(a,a), or A(a) + A(a)
+    // on A(a,a)), bound and unbound at about 1.5 times BioNetGen's rate after
+    // the expansion, with no energy context needed; the same rule with a
+    // plain rate law runs right.
+    // NFsim names the copies of a repeated site a1, a2, ...; compare and
+    // report the name the model gave them.
+    auto siteClassName = [](MoleculeType *mt, const string &site) -> string {
+        if (!mt) return site;
+        try {
+            int idx = mt->getCompIndexFromName(site);
+            if (idx >= 0 && mt->isEquivalentComponent(idx))
+                return mt->getEquivalenceClassComponentNameFromComponentIndex(idx);
+        } catch (...) {}
+        return site;
+    };
+    const string siteClass1 = siteClassName(molType1, bindSite1);
+    if (mt1Name == mt2Name && siteClass1 == siteClassName(molType2, bindSite2) &&
+        (isEquivalentSite(molType1, bindSite1) || isEquivalentSite(molType2, bindSite2))) {
+        cerr << "Error: Arrhenius rule " << rxnName << " joins or separates two molecules of type "
+             << mt1Name << " at site " << siteClass1 << ", which " << mt1Name
+             << " has more than once; the energy expansion counts those pairs wrong." << endl;
+        return false;
+    }
 
     /* A mapping-local context can be evaluated from the selected reaction
      * mapping. Keep the materialized expansion for contexts that span both
@@ -719,6 +791,10 @@ bool createExpandedBindingReactions(
             }
 
             if (!applyConstraintsToTemplates(rule, ruleContext, t1, t2, s)) {
+                cerr << "Error: Arrhenius rule variant " << rule.name
+                     << " has a context NFsim cannot put on its reactant templates"
+                     << " (a condition on one of two sites of one name, or"
+                     << " compartments that conflict)." << endl;
                 return false;
             }
 
@@ -870,6 +946,10 @@ bool createExpandedStateChangeReactions(
                 templateMolecule->setCompartment(ruleContext.reactantCompartments[0]);
             templateMolecule->addComponentConstraint(component, fromState);
             if (!applyConstraintsToTemplates(rule, ruleContext, templateMolecule, nullptr, s)) {
+                cerr << "Error: Arrhenius rule variant " << rule.name
+                     << " has a context NFsim cannot put on its reactant template"
+                     << " (a condition on one of two sites of one name, or"
+                     << " compartments that conflict)." << endl;
                 return false;
             }
 

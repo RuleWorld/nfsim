@@ -43,6 +43,12 @@ namespace NFcore
 			// get the template molecule
 			TemplateMolecule * getTemplateMolecule () const { return template_molecule; };
 
+			// the compartment the rule writes for the molecule (NULL: inherited)
+			Compartment * getCompartment () const { return compartment; };
+
+			MoleculeType * getMoleculeType () const { return molecule_type; };
+			const vector < pair<int,int> > & getComponentStates () const { return component_states; };
+
 			// check if this is a population type
 			bool isPopulationType () const { return population_type; }
 

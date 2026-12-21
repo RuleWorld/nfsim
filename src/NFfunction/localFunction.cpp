@@ -274,6 +274,8 @@ double LocalFunction::getValue(Molecule *m, int scope)
 		//Recalculate the function
 		double newValue = FuncFactory::Eval(p);
 		//cout<<"*"<<this->name<<" "<<newValue<<"\n";
+		// bngsim: a value taken afresh, as evaluateOn takes one
+		if (readsGlobalObservable && system) system->noteGlobalLocalFunctionEvaluated();
 		return newValue;
 
 
@@ -294,6 +296,7 @@ double LocalFunction::getValue(Molecule *m, int scope)
 //if we can have multiple arguments, this must be extended to have an
 //array of molecules (as in a composite function evaluation)
 double LocalFunction::evaluateOn(Molecule *m, int scope) {
+	if (readsGlobalObservable && system) system->noteGlobalLocalFunctionEvaluated();  // bngsim
 
 	//cout<<"evaluating local function: "<<this->nicename<<endl;
 	//this->printDetails(m->getMoleculeType()->getSystem());
@@ -362,6 +365,7 @@ double LocalFunction::evaluateOn(Molecule *m, int scope) {
 }
 
 double LocalFunction::evaluateOn(Molecule *m, const list <Molecule *> &members) {
+	if (readsGlobalObservable && system) system->noteGlobalLocalFunctionEvaluated();  // bngsim
 	if(!isEverEvaluatedOnSpeciesScope) {
 		return this->evaluateOn(m, LocalFunction::MOLECULE);
 	}
@@ -417,6 +421,7 @@ double LocalFunction::evaluateOn(Molecule *m, const list <Molecule *> &members) 
 
 //This version accepts a complex and evaluates the LocalFunction with SPECIES scope.
 double LocalFunction::evaluateOn(Complex *c) {
+	if (readsGlobalObservable && system) system->noteGlobalLocalFunctionEvaluated();  // bngsim
 
 	if (!isEverEvaluatedOnSpeciesScope) {
 		// If this is a molecule-scoped function, we still might want to update

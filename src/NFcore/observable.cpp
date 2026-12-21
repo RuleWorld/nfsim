@@ -19,6 +19,7 @@ Observable::Observable(string name)
 	this->count=0;
 	this->type=Observable::NO_TYPE;
 	this->system=0;
+	this->readByLocalFunction=false;
 }
 
 Observable::~Observable()
@@ -96,8 +97,11 @@ void Observable::straightSubtract(int n_matches)
 
 void Observable::updateDependentReactions()
 {
-	if (system != 0)
-		system->markGlobalLocalFunctionsDirty();
+	// bngsim: only a count a local function reads, outside its argument or
+	// through a composite rate law, can change the value it keeps
+	// (System::refreshDirtyGlobalLocalFunctions).
+	if (system != 0 && readByLocalFunction)
+		system->noteFunctionReadCountChanged();
 	System *s = n_dependentRxns > 0
 			? templateMolecules[0]->getMoleculeType()->getSystem() : 0;
 	for (int r=0; r<n_dependentRxns; r++)
@@ -124,9 +128,11 @@ void Observable::getTemplateMoleculeList(int &n_templates, TemplateMolecule **&t
 // AS-2021
 void Observable::addReferenceToGlobalFunction(GlobalFunction *f) {
 	f->addCounterPointer(&count);
+	f->setCounterObservable(this);  // bngsim
 }
 void Observable::addReferenceToCompositeFunction(CompositeFunction *f) {
 	f->addCounterPointer(&count);
+	f->setCounterObservable(this);  // bngsim
 }
 // AS-2021
 void Observable::addReferenceToMyself(mu::Parser *p)
@@ -135,6 +141,9 @@ void Observable::addReferenceToMyself(mu::Parser *p)
 }
 void Observable::addReferenceToMyself(string referenceName, mu::Parser *p)
 {
+	// bngsim: only a local function's parser reads a count under another name:
+	// its own observables, through the argument, and one it reads outside it.
+	readByLocalFunction=true;
 	p->DefineVar(referenceName,&count);
 }
 void Observable::addDependentRxn(ReactionClass *r)

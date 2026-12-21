@@ -1,8 +1,10 @@
 #include "transformationSet.hh"
 #include "transformation.hh"
 #include "../../NFcore/compartment.hh"
+#include <memory>
 #include <queue>
 #include <set>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -53,6 +55,7 @@ void TransformationSet::initCommon()
 	this->changesComplexMembership = false;
 	this->hasProductSideCheck = false;
 	this->hasMoveTransform = false;
+	this->hasBindingTransform = false;
 	this->productsCannotForm = false;
 
 	// complex bookkeeping is off by default
@@ -321,6 +324,7 @@ bool TransformationSet::addBindingTransformImpl(TemplateMolecule *t1, string bSi
 	}
 
 	Transformation *transformation2 = TransformationFactory::genBindingTransform2(cIndex2, t2);
+	hasBindingTransform = true;
 
 	transformations[reactantIndex1].push_back(transformation1);
 	MapGenerator *mg1 = new MapGenerator(transformations[reactantIndex1].size()-1);
@@ -1252,6 +1256,8 @@ bool TransformationSet::checkTransportCompartmentTopology( MappingSet ** mapping
 		}
 	}
 
+	if (hasBindingTransform && !bondsJoinTouchingCompartments(mappingSets, &postComp)) return false;
+
 	std::unordered_set<Molecule *> checked;
 	for (Molecule *seed : seedMolecules) {
 		if (!seed || deletedMols.count(seed) || checked.count(seed)) continue;
@@ -1283,6 +1289,14 @@ bool TransformationSet::checkTransportCompartmentTopology( MappingSet ** mapping
 				if (brokenSites.count(std::make_pair(cur, ci))) continue;
 				if (!cur->isBindingSiteBonded(ci)) continue;
 				Molecule *partner = cur->getBondedMolecule(ci);
+				// A bond the rule keeps must join touching compartments too,
+				// each molecule where the rule leaves it; BioNetGen rejects the
+				// product otherwise.
+				if (partner && !deletedMols.count(partner) && c != NULL) {
+					auto pit = postComp.find(partner);
+					Compartment *pc = (pit != postComp.end()) ? pit->second : partner->getCompartment();
+					if (pc != NULL && !c->adjacent(pc)) return false;
+				}
 				if (partner && !deletedMols.count(partner) && checked.insert(partner).second) {
 					queue.push_back(partner);
 				}
@@ -1312,11 +1326,57 @@ bool TransformationSet::checkTransportCompartmentTopology( MappingSet ** mapping
 	return true;
 }
 
+bool TransformationSet::bondsJoinTouchingCompartments( MappingSet ** mappingSets,
+		const std::unordered_map<Molecule *, Compartment *> *movedTo ) const
+{
+	if (!mappingSets) return true;
+	int nSets = (int)getNmappingSets();
+	for (int r = 0; r < nSets; ++r) {
+		for (unsigned int t = 0; t < transformations[r].size(); ++t) {
+			Transformation *transform = transformations[r].at(t);
+			if (transform->getType() != (int)TransformationFactory::BINDING) continue;
+			BindingTransform *bt = static_cast<BindingTransform *>(transform);
+			int otherR = bt->getOtherReactantIndex();
+			if (otherR < 0 || otherR >= nSets) continue;
+			Compartment *a = bondEndCompartment(r, (int)t, mappingSets, movedTo);
+			Compartment *b = bondEndCompartment(otherR, bt->getOtherMappingIndex(), mappingSets, movedTo);
+			if (a && b && !a->adjacent(b)) return false;
+		}
+	}
+	return true;
+}
+
+Compartment *TransformationSet::bondEndCompartment( int r, int mappingIndex,
+		MappingSet ** mappingSets,
+		const std::unordered_map<Molecule *, Compartment *> *movedTo ) const
+{
+	if (r < (int)n_reactants) {
+		if (!mappingSets[r]) return NULL;
+		Mapping *mapping = mappingSets[r]->get(mappingIndex);
+		Molecule *molecule = mapping ? mapping->getMolecule() : NULL;
+		if (!molecule) return NULL;
+		if (movedTo) {
+			auto moved = movedTo->find(molecule);
+			if (moved != movedTo->end()) return moved->second;
+		}
+		return molecule->getCompartment();
+	}
+	unsigned int created = (unsigned int)r - n_reactants;
+	if (created >= addMoleculeTransformations.size()) return NULL;
+	Compartment *own = addMoleculeTransformations.at(created)->getMoleculeCreator()->getCompartment();
+	if (own) return own;
+	bool compatible = true;
+	return selectReactionCompartment(mappingSets, n_reactants, compatible);
+}
+
 bool TransformationSet::checkMolecularity( MappingSet ** mappingSets )
 {
 	// A rule that writes molecules into one product pattern without ever
 	// joining them cannot satisfy its own "." and so never fires.
 	if ( complex_bookkeeping && productsCannotForm )
+		return false;
+
+	if (hasBindingTransform && !hasMoveTransform && !bondsJoinTouchingCompartments(mappingSets, NULL))
 		return false;
 
 	// Separate reactant species can interact only when they all have a
@@ -1838,56 +1898,273 @@ bool TransformationSet::checkReactantFilters(int reactantIndex, Molecule *mol) c
 	return true;
 }
 
-void TransformationSet::addExcludeProduct(int productIndex, TemplateMolecule *pattern, const map<string, TemplateMolecule*>& parsedTemplates) {
+void TransformationSet::addExcludeProduct(
+		int productIndex, int clauseId, TemplateMolecule *pattern,
+		const map<string, TemplateMolecule*>& parsedTemplates,
+		bool anchorIsAdded, int anchorAddIndex, TemplateMolecule *anchorTemplate)
+{
 	ProductFilter pf;
 	pf.productIndex = productIndex;
+	pf.clauseId = clauseId;
 	pf.pattern = pattern;
 	pf.isExclude = true;
 	pf.parsedTemplates = parsedTemplates;
+	pf.anchorIsAdded = anchorIsAdded;
+	pf.anchorAddIndex = anchorAddIndex;
+	if (!anchorIsAdded && anchorTemplate != 0) {
+		int rIdx = find(anchorTemplate);
+		if (rIdx >= 0 && rIdx < (int)n_reactants) {
+			pf.anchorReactantIndex = rIdx;
+			pf.anchorMappingIndex = anchorTemplate->getN_mapGenerators() > 0
+				? (int)anchorTemplate->getMapGenerator(0)->getMappingIndex()
+				: 0;
+		}
+	}
 	productFilters.push_back(pf);
 }
 
-void TransformationSet::addIncludeProduct(int productIndex, TemplateMolecule *pattern, const map<string, TemplateMolecule*>& parsedTemplates) {
+void TransformationSet::addIncludeProduct(
+		int productIndex, int clauseId, TemplateMolecule *pattern,
+		const map<string, TemplateMolecule*>& parsedTemplates,
+		bool anchorIsAdded, int anchorAddIndex, TemplateMolecule *anchorTemplate)
+{
 	ProductFilter pf;
 	pf.productIndex = productIndex;
+	pf.clauseId = clauseId;
 	pf.pattern = pattern;
 	pf.isExclude = false;
 	pf.parsedTemplates = parsedTemplates;
+	pf.anchorIsAdded = anchorIsAdded;
+	pf.anchorAddIndex = anchorAddIndex;
+	if (!anchorIsAdded && anchorTemplate != 0) {
+		int rIdx = find(anchorTemplate);
+		if (rIdx >= 0 && rIdx < (int)n_reactants) {
+			pf.anchorReactantIndex = rIdx;
+			pf.anchorMappingIndex = anchorTemplate->getN_mapGenerators() > 0
+				? (int)anchorTemplate->getMapGenerator(0)->getMappingIndex()
+				: 0;
+		}
+	}
 	productFilters.push_back(pf);
 }
 
-bool TransformationSet::checkProductFilters(const list<Molecule *> &products) const {
+bool TransformationSet::checkProductFilters(MappingSet **mappingSets) const {
 	if (productFilters.empty()) return true;
 
-	// Collect unique complexes from the product molecule list
-	unordered_set<Complex*> productComplexes;
-	for (Molecule *mol : products) {
-		if (mol == 0 || !mol->isAlive()) continue;
-		productComplexes.insert(mol->getComplex());
+	// 1. Gather all live molecules in the bonded neighborhoods of all reactants.
+	std::vector<Molecule *> origMols;
+	std::unordered_map<Molecule *, std::size_t> origToIdx;
+	for (unsigned int r = 0; r < n_reactants; ++r) {
+		if (mappingSets == nullptr || mappingSets[r] == nullptr ||
+		    mappingSets[r]->getNumOfMappings() == 0) continue;
+		Mapping *m0 = mappingSets[r]->get(0);
+		if (m0 == nullptr || m0->getMolecule() == nullptr) continue;
+		list<Molecule *> neighborhood;
+		m0->getMolecule()->traverseBondedNeighborhood(neighborhood, ReactionClass::NO_LIMIT);
+		for (Molecule *mol : neighborhood) {
+			if (mol == nullptr || !mol->isAlive()) continue;
+			if (origToIdx.emplace(mol, origMols.size()).second) {
+				origMols.push_back(mol);
+			}
+		}
 	}
 
+	// 2. Build side-effect-free shadow copies of reactant complex molecules.
+	std::vector<std::unique_ptr<Molecule>> shadowMols;
+	shadowMols.reserve(origMols.size() + addMoleculeTransformations.size());
+	for (Molecule *orig : origMols) {
+		std::unique_ptr<Molecule> shadow(new Molecule(
+			Molecule::ShadowTag{}, orig->getMoleculeType(), orig->getCompartment()));
+		const int nComps = orig->getMoleculeType()->getNumOfComponents();
+		for (int c = 0; c < nComps; ++c) {
+			shadow->setShadowComponentState(c, orig->getComponentState(c));
+		}
+		shadowMols.push_back(std::move(shadow));
+	}
+
+	// Copy internal bonds among shadow molecules.
+	for (std::size_t idx = 0; idx < origMols.size(); ++idx) {
+		Molecule *orig = origMols[idx];
+		const int nComps = orig->getMoleculeType()->getNumOfComponents();
+		for (int c = 0; c < nComps; ++c) {
+			if (!orig->isBindingSiteBonded(c)) continue;
+			Molecule *partner = orig->getBondedMolecule(c);
+			const int partnerComp = orig->getBondedMoleculeBindingSiteIndex(c);
+			auto it = origToIdx.find(partner);
+			if (it == origToIdx.end()) continue;
+			if (idx < it->second || (idx == it->second && c < partnerComp)) {
+				Molecule::bindShadow(shadowMols[idx].get(), c,
+				                     shadowMols[it->second].get(), partnerComp);
+			}
+		}
+	}
+
+	// 3. Create shadow copies of any molecules created by AddMolecule transforms.
+	std::vector<Molecule *> addedShadows(addMoleculeTransformations.size(), nullptr);
+	if (!addMoleculeTransformations.empty()) {
+		bool compatibleCompartment = true;
+		Compartment *inheritedCompartment =
+			n_reactants > 0 ? selectReactionCompartment(mappingSets, n_reactants, compatibleCompartment)
+			                : nullptr;
+		for (std::size_t i = 0; i < addMoleculeTransformations.size(); ++i) {
+			MoleculeCreator *mc = addMoleculeTransformations[i]->getMoleculeCreator();
+			if (mc == nullptr) continue;
+			Compartment *comp = mc->getCompartment() != nullptr
+				? mc->getCompartment() : inheritedCompartment;
+			std::unique_ptr<Molecule> shadow(new Molecule(
+				Molecule::ShadowTag{}, mc->getMoleculeType(), comp));
+			for (const auto &cs : mc->getComponentStates()) {
+				shadow->setShadowComponentState(cs.first, cs.second);
+			}
+			addedShadows[i] = shadow.get();
+			shadowMols.push_back(std::move(shadow));
+		}
+	}
+
+	auto resolveShadow = [&](unsigned int r, unsigned int t) -> Molecule * {
+		if (r < n_reactants) {
+			if (mappingSets == nullptr || mappingSets[r] == nullptr ||
+			    t >= mappingSets[r]->getNumOfMappings()) return nullptr;
+			Mapping *mp = mappingSets[r]->get(t);
+			if (mp == nullptr || mp->getMolecule() == nullptr) return nullptr;
+			auto it = origToIdx.find(mp->getMolecule());
+			return it == origToIdx.end() ? nullptr : shadowMols[it->second].get();
+		}
+		const std::size_t addIdx = static_cast<std::size_t>(r - n_reactants);
+		return addIdx < addedShadows.size() ? addedShadows[addIdx] : nullptr;
+	};
+
+	// 4. Apply the rule's transformations onto the shadow graph.
+	std::vector<Molecule *> shadowDeletes;
+	std::vector<std::tuple<unsigned int, unsigned int, Molecule *>> deferredShadowBindings;
+	for (unsigned int r = 0; r < getNmappingSets(); ++r) {
+		for (unsigned int t = 0; t < transformations[r].size(); ++t) {
+			Transformation *tr = transformations[r][t];
+			if (tr == nullptr) continue;
+			const int type = tr->getType();
+			if (type == (int)TransformationFactory::EMPTY ||
+			    type == (int)TransformationFactory::LOCAL_FUNCTION_REFERENCE ||
+			    type == (int)TransformationFactory::DECREMENT_POPULATION) {
+				continue;
+			}
+			Molecule *s1 = resolveShadow(r, t);
+			if (s1 == nullptr) continue;
+
+			if (type == (int)TransformationFactory::STATE_CHANGE) {
+				StateChangeTransform *sc = static_cast<StateChangeTransform *>(tr);
+				s1->setShadowComponentState(sc->getComponentIndex(), sc->getFinalStateValue());
+			} else if (type == (int)TransformationFactory::INCREMENT_STATE) {
+				const int cIdx = tr->getComponentIndex();
+				s1->setShadowComponentState(cIdx, s1->getComponentState(cIdx) + 1);
+			} else if (type == (int)TransformationFactory::DECREMENT_STATE) {
+				const int cIdx = tr->getComponentIndex();
+				s1->setShadowComponentState(cIdx, s1->getComponentState(cIdx) - 1);
+			} else if (type == (int)TransformationFactory::BINDING) {
+				deferredShadowBindings.emplace_back(r, t, s1);
+			} else if (type == (int)TransformationFactory::UNBINDING) {
+				Molecule::unbindShadow(s1, tr->getComponentIndex());
+			} else if (type == (int)TransformationFactory::MOVE) {
+				MoveTransformation *mv = static_cast<MoveTransformation *>(tr);
+				if (mv->isMoveConnected()) {
+					list<Molecule *> connected;
+					s1->traverseBondedNeighborhood(connected, ReactionClass::NO_LIMIT);
+					for (Molecule *cm : connected) cm->setShadowCompartment(mv->getNewCompartment());
+				} else {
+					s1->setShadowCompartment(mv->getNewCompartment());
+				}
+			} else if (type == (int)TransformationFactory::REMOVE) {
+				if (tr->getRemovalType() == (int)TransformationFactory::COMPLETE_SPECIES_REMOVAL) {
+					list<Molecule *> connected;
+					s1->traverseBondedNeighborhood(connected, ReactionClass::NO_LIMIT);
+					for (Molecule *cm : connected) shadowDeletes.push_back(cm);
+				} else {
+					shadowDeletes.push_back(s1);
+				}
+			}
+		}
+	}
+	for (const auto &entry : deferredShadowBindings) {
+		const unsigned int r = std::get<0>(entry);
+		const unsigned int t = std::get<1>(entry);
+		Molecule *s1 = std::get<2>(entry);
+		BindingTransform *bt = static_cast<BindingTransform *>(transformations[r][t]);
+		const int otherR = bt->getOtherReactantIndex();
+		const int otherM = bt->getOtherMappingIndex();
+		if (otherR >= 0 && otherM >= 0 &&
+		    static_cast<unsigned int>(otherR) < getNmappingSets() &&
+		    static_cast<unsigned int>(otherM) < transformations[otherR].size()) {
+			Molecule *s2 = resolveShadow(
+				static_cast<unsigned int>(otherR),
+				static_cast<unsigned int>(otherM));
+			const int c2 = transformations[otherR][otherM]->getComponentIndex();
+			Molecule::bindShadow(s1, bt->getComponentIndex(), s2, c2);
+		}
+	}
+	for (Molecule *dm : shadowDeletes) {
+		if (dm == nullptr || !dm->isAlive()) continue;
+		const int nComps = dm->getMoleculeType()->getNumOfComponents();
+		for (int c = 0; c < nComps; ++c) {
+			if (dm->isBindingSiteBonded(c)) {
+				Molecule::unbindShadow(dm, c);
+			}
+		}
+		dm->setAlive(false);
+	}
+
+	// 5. Evaluate every product filter against its anchored shadow product complex.
+	// Patterns within the same include clause are OR'd; separate clauses are AND'd.
+	std::unordered_map<int, bool> includeClauseMatched;
 	for (const auto &pf : productFilters) {
-		bool anyComplexMatches = false;
-		for (Complex *c : productComplexes) {
-			bool patternMatches = false;
-			for (Molecule *cm : c->complexMembers) {
-				if (pf.pattern->compare(cm)) {
+		if (!pf.isExclude) {
+			auto it = includeClauseMatched.find(pf.clauseId);
+			if (it != includeClauseMatched.end() && it->second) continue;
+		}
+
+		Molecule *anchorShadow = nullptr;
+		if (pf.anchorIsAdded) {
+			if (pf.anchorAddIndex >= 0 &&
+			    static_cast<std::size_t>(pf.anchorAddIndex) < addedShadows.size()) {
+				anchorShadow = addedShadows[static_cast<std::size_t>(pf.anchorAddIndex)];
+			}
+		} else if (pf.anchorReactantIndex >= 0 &&
+		           static_cast<unsigned int>(pf.anchorReactantIndex) < n_reactants &&
+		           pf.anchorMappingIndex >= 0 &&
+		           mappingSets != nullptr &&
+		           mappingSets[pf.anchorReactantIndex] != nullptr &&
+		           static_cast<unsigned int>(pf.anchorMappingIndex) <
+		               mappingSets[pf.anchorReactantIndex]->getNumOfMappings()) {
+			Mapping *mp = mappingSets[pf.anchorReactantIndex]->get(
+				static_cast<unsigned int>(pf.anchorMappingIndex));
+			Molecule *orig = mp != nullptr ? mp->getMolecule() : nullptr;
+			if (orig != nullptr) {
+				auto it = origToIdx.find(orig);
+				if (it != origToIdx.end()) {
+					anchorShadow = shadowMols[it->second].get();
+				}
+			}
+		}
+
+		bool patternMatches = false;
+		if (anchorShadow != nullptr && anchorShadow->isAlive()) {
+			list<Molecule *> productComplex;
+			anchorShadow->traverseBondedNeighborhood(productComplex, ReactionClass::NO_LIMIT);
+			for (Molecule *cm : productComplex) {
+				if (cm != nullptr && cm->isAlive() && pf.pattern->compare(cm)) {
 					patternMatches = true;
 					break;
 				}
 			}
-			if (patternMatches) {
-				anyComplexMatches = true;
-				break;
-			}
 		}
 
-		if (pf.isExclude && anyComplexMatches) {
-			return false;
-		}
-		if (!pf.isExclude && !anyComplexMatches) {
-			return false;
+		if (pf.isExclude) {
+			if (patternMatches) return false;
+		} else {
+			includeClauseMatched[pf.clauseId] = includeClauseMatched[pf.clauseId] || patternMatches;
 		}
 	}
+	for (const auto &entry : includeClauseMatched) {
+		if (!entry.second) return false;
+	}
+
 	return true;
 }

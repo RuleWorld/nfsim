@@ -1610,3 +1610,4 @@ print('XML regressions passed (#201): moving a population molecule moves one cop
 print('XML regressions passed (#197): disconnected Molecules observables count every embedding.')
 print('XML regressions passed (#200): nested composite local function calls resolve cleanly.')
 print('XML regressions passed (#199): TotalRate rules sample valid matches without null-event thinning.')
+subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name('check_issue215.py')), BINARY], check=True)

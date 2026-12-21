@@ -20,6 +20,10 @@ namespace NFcore {
         vector<int> bondPartners;        // -1 for unbound, index into complex's molecule list
         vector<int> bondPartnerSites;    // Which site the bond partner is on
         string compartmentId;            // "" if no compartment
+        // bngsim: the copies a population-type molecule stands for. A restore
+        // recreated the molecule from the pool, which kept the count it had at
+        // the restore, not the one saved.
+        int population = 1;
     };
 
     // Stores the state of a single complex (connected species)

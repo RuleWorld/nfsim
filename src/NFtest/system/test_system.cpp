@@ -193,22 +193,17 @@ void NFtest_system::run()
 		"nested/name", "nested\\name", "contains..dots"
 	};
 	for (const string &invalidName : invalidNames) {
-		for (int constructor = 0; constructor < 3; ++constructor) {
-			bool rejected = false;
-			try {
-				if (constructor == 0) {
-					System invalidSystem(invalidName);
-				} else if (constructor == 1) {
-					System invalidSystem(invalidName, true);
-				} else {
-					System invalidSystem(invalidName, true, 100);
-				}
-			} catch (const runtime_error &) {
-				rejected = true;
-			}
-			if (!rejected) {
-				throw runtime_error("System accepted unsafe name: " + invalidName);
-			}
+		// Constructing a System with ".." in its model id must not throw (issue #215 #12);
+		// output-path validation runs via System::validateOutputName() when naming files.
+		System constructedSystem(invalidName);
+		bool rejected = false;
+		try {
+			System::validateOutputName(invalidName);
+		} catch (const runtime_error &) {
+			rejected = true;
+		}
+		if (!rejected) {
+			throw runtime_error("System::validateOutputName accepted unsafe name: " + invalidName);
 		}
 	}
 

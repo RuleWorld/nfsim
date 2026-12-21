@@ -138,6 +138,11 @@ namespace NFcore
 		   parts (connectedTo edges) it counts every injective assignment of
 		   the remaining bonded components in m's complex (#197). */
 		int countMatches(Molecule *m, const list<Molecule *> *knownComplexMembers = nullptr);
+		/* bngsim: countMatches()'s embeddings of patternComponents from
+		   compIdx on among mols, the molecules of m's complex. */
+		int countComponentEmbeddings(size_t compIdx, const list<Molecule *> &mols);
+		static bool matchPatternComponent(const vector<TemplateMolecule *> &comp,
+				Molecule *startMol, vector<Molecule *> &claimed);
 
 		/* Records, for each symmetric component bonded in the pattern,
 		   whether the templates beyond it hold a map generator other than
@@ -284,6 +289,15 @@ namespace NFcore
 		//connected to some other Template via .. the dot operator "."
 		int n_connectedTo;
 		TemplateMolecule ** connectedTo;
+		/* bngsim: how countMatches() counts the pattern this template heads,
+		   worked out on its first call: -1 until then, 0 with compare(), 1 by
+		   embedding each of patternComponents in turn.  A pattern is complete
+		   before an observable counts with it; clearConnectedTo() forgets the
+		   answer.  patternClaimedScratch holds, per component, the molecules
+		   its embedding claims. */
+		signed char patternHasConnectedTo;
+		vector<vector<TemplateMolecule *> > patternComponents;
+		vector<vector<Molecule *> > patternClaimedScratch;
 		bool *hasTraversedDownConnectedTo;
 		int *otherTemplateConnectedToIndex;
 		bool *connectedToHasRxnCenter;

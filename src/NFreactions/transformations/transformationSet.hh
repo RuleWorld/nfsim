@@ -5,6 +5,7 @@
 #include "../NFreactions.hh"
 #include <algorithm>
 #include <set>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include <utility>
@@ -54,9 +55,15 @@ namespace NFcore
 		};
 
 		struct ProductFilter {
-			int productIndex;
-			TemplateMolecule *pattern;
-			bool isExclude;
+			int productIndex = -1;
+			int clauseId = 0;
+			TemplateMolecule *pattern = 0;
+			bool isExclude = false;
+			bool anchorIsAdded = false;
+			int anchorAddIndex = -1;
+			int anchorReactantIndex = -1;
+			int anchorMappingIndex = -1;
+			vector<int> anchorBondPath;
 			map<string, TemplateMolecule*> parsedTemplates;
 		};
 
@@ -409,10 +416,16 @@ namespace NFcore
 			bool hasReactantFilters() const { return !reactantFilters.empty(); }
 			bool checkReactantFilters(int reactantIndex, Molecule *mol) const;
 
-			void addExcludeProduct(int productIndex, TemplateMolecule *pattern, const map<string, TemplateMolecule*>& parsedTemplates);
-			void addIncludeProduct(int productIndex, TemplateMolecule *pattern, const map<string, TemplateMolecule*>& parsedTemplates);
+			void addExcludeProduct(int productIndex, int clauseId, TemplateMolecule *pattern,
+					const map<string, TemplateMolecule*>& parsedTemplates,
+					bool anchorIsAdded = false, int anchorAddIndex = -1,
+					TemplateMolecule *anchorTemplate = 0);
+			void addIncludeProduct(int productIndex, int clauseId, TemplateMolecule *pattern,
+					const map<string, TemplateMolecule*>& parsedTemplates,
+					bool anchorIsAdded = false, int anchorAddIndex = -1,
+					TemplateMolecule *anchorTemplate = 0);
 			bool hasProductFilters() const { return !productFilters.empty(); }
-			bool checkProductFilters(const list<Molecule *> &products) const;
+			bool checkProductFilters(MappingSet **mappingSets) const;
 
 		protected:
 			bool addBindingTransformImpl(TemplateMolecule *t1, string bSiteName1, TemplateMolecule *t2, string bSiteName2, bool isNewMolecule);
@@ -530,6 +543,14 @@ namespace NFcore
 			bool hasProductSideCheck;
 			bool checkTransportCompartmentTopology( MappingSet ** mappingSets ) const;
 			bool hasMoveTransform;
+			/*! Whether each bond the rule makes joins two molecules whose
+			    compartments touch, with a moved molecule where movedTo puts it. */
+			bool bondsJoinTouchingCompartments( MappingSet ** mappingSets,
+					const std::unordered_map<Molecule *, Compartment *> *movedTo ) const;
+			Compartment *bondEndCompartment( int r, int mappingIndex, MappingSet ** mappingSets,
+					const std::unordered_map<Molecule *, Compartment *> *movedTo ) const;
+			/*! Whether the rule makes a bond (see bondsJoinTouchingCompartments()). */
+			bool hasBindingTransform;
 
 			/*! Whether the rule's product patterns can never form; see setProductsCannotForm(). */
 			bool productsCannotForm;

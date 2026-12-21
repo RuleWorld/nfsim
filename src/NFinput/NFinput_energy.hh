@@ -14,6 +14,7 @@
 
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -67,6 +68,15 @@ namespace NFinput {
      * Creates an EnergyFunction on the System if patterns exist.
      * Call this AFTER initParameters() and BEFORE initReactionRules().
      */
+    /*
+     * bngsim: the (molecule type, site) pairs the model can ever bind: each
+     * component written with a bond or !+ anywhere in the XML, and each site
+     * a Bond, AddBond or DeleteBond names.  BioNetGen writes a site with a
+     * state and no bond, such as y~P on a phosphorylation site, as free; at a
+     * site outside this set nothing is ever bound, so "free" always holds.
+     */
+    std::set<std::pair<std::string, std::string> > sitesThatCanBind(TiXmlElement *pModel);
+
     bool parseEnergyPatterns(
         TiXmlElement *pModel,
         NFcore::System *s,

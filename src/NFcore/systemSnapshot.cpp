@@ -31,6 +31,7 @@ void SystemSnapshot::capture(System *s) {
             MoleculeSnapshot ms;
             ms.moleculeTypeName = mol->getMoleculeTypeName();
             ms.compartmentId = mol->getCompartmentId();
+            ms.population = mol->getPopulation();
 
             MoleculeType *mt = mol->getMoleculeType();
             int nComp = mt->getNumOfComponents();
@@ -103,6 +104,9 @@ void SystemSnapshot::restore(System *s) {
                 Compartment *comp = ms.compartmentId.empty() ?
                     nullptr : s->getCompartment(ms.compartmentId);
                 Molecule *mol = mt->genDefaultMolecule(comp);
+                if (mt->isPopulationType()) {
+                    mol->setPopulation(ms.population);
+                }
 
                 // Set component states
                 for (int ci = 0; ci < (int)ms.componentStates.size(); ci++) {

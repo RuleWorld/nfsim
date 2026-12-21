@@ -216,6 +216,55 @@ static bool patternIsMatchOnce(TiXmlElement *pPattern)
 }
 
 
+// bngsim: returns true if a reaction rule has a reactant pattern that none of
+// its operations names. ReactionClass counts such a pure context reactant once
+// per complex, as BNG does, but only while complexes are tracked: without
+// bookkeeping it counted each match, so a complex holding the pattern twice
+// doubled the rate. An operation names a pattern by its id or by the id of a
+// molecule or component inside it, which BNG writes with the pattern's id and
+// an underscore in front.
+static bool modelHasPureContextReactant(TiXmlElement *pModel)
+{
+	if (pModel == NULL) return false;
+	TiXmlElement *pListOfReactionRules = pModel->FirstChildElement("ListOfReactionRules");
+	if (pListOfReactionRules == NULL) return false;
+	static const char * const named[] = { "site", "site1", "site2", "id" };
+	for (TiXmlElement *pRxnRule = pListOfReactionRules->FirstChildElement("ReactionRule");
+			pRxnRule != NULL; pRxnRule = pRxnRule->NextSiblingElement("ReactionRule"))
+	{
+		vector <string> ids;
+		TiXmlElement *pListOfOps = pRxnRule->FirstChildElement("ListOfOperations");
+		if (pListOfOps != NULL)
+		{
+			for (TiXmlElement *pOp = pListOfOps->FirstChildElement(); pOp != NULL;
+					pOp = pOp->NextSiblingElement())
+			{
+				for (unsigned int a = 0; a < 4; ++a)
+				{
+					const char *id = pOp->Attribute(named[a]);
+					if (id != NULL) ids.push_back(id);
+				}
+			}
+		}
+		TiXmlElement *pListOfReactants = pRxnRule->FirstChildElement("ListOfReactantPatterns");
+		if (pListOfReactants == NULL) continue;
+		for (TiXmlElement *pReactant = pListOfReactants->FirstChildElement("ReactantPattern");
+				pReactant != NULL; pReactant = pReactant->NextSiblingElement("ReactantPattern"))
+		{
+			const char *patternId = pReactant->Attribute("id");
+			if (patternId == NULL) continue;
+			const string own = patternId;
+			const string prefix = own + "_";
+			bool named_by_an_operation = false;
+			for (unsigned int i = 0; i < ids.size() && !named_by_an_operation; ++i)
+				named_by_an_operation = ids[i] == own || ids[i].compare(0, prefix.size(), prefix) == 0;
+			if (!named_by_an_operation) return true;
+		}
+	}
+	return false;
+}
+
+
 // Returns true if the model holds anything else that makes the reader ask for
 // complex bookkeeping while it is loading: a Molecules observable with a
 // stoichiometric constraint or a {MatchOnce} pattern, or a disjoint pattern in
@@ -882,7 +931,7 @@ System * NFinput::initializeFromXML(
 		TiXmlElement *pModel = hDoc.FirstChildElement().Node()->FirstChildElement("model");
 		if(!pModel) { cout<<"\tNo 'model' tag found.  Quitting."; return NULL; }
 
-		// Decide whether the System must track complexes (useComplex). Three
+		// Decide whether the System must track complexes (useComplex). Four
 		// independent needs require it:
 		//   1. the caller's molecularity policy (on unless -no-bscb is given):
 		//      the same-complex binding / molecularity checks need membership.
@@ -894,11 +943,15 @@ System * NFinput::initializeFromXML(
 		//   3. a stoichiometric Molecules observable or a disjoint pattern, for
 		//      which the reader asks for complex tracking as it loads. That too
 		//      has to be on from System construction.
+		//   4. bngsim: a reactant a rule does not transform, which ReactionClass
+		//      counts once per complex only while complexes are tracked
+		//      (modelHasPureContextReactant()).
 		// The CLI passes true through this parameter unless -no-bscb is given, so
 		// the same effective policy controls both System tracking and
 		// TransformationSet molecularity checks.
 		bool useComplex = blockSameComplexBinding || modelHasSpeciesObservable(pModel)
-				|| modelNeedsComplexBookkeepingForPatterns(pModel);
+				|| modelNeedsComplexBookkeepingForPatterns(pModel)
+				|| modelHasPureContextReactant(pModel);
 
 		//Make sure the basics are there
 		string modelName;
@@ -2618,83 +2671,8 @@ bool NFinput::initReactionRulePermutation(
 					}
 				}
 
-			// Parse ListOfExcludeProducts
-			// Format: <ListOfExcludeProducts> contains <Pattern> children directly,
-			// with 'id' matching the product pattern number.
-			{
-				TiXmlElement *pExcludeProducts;
-				for (pExcludeProducts = pRxnRule->FirstChildElement("ListOfExcludeProducts");
-					 pExcludeProducts != 0; pExcludeProducts = pExcludeProducts->NextSiblingElement("ListOfExcludeProducts"))
-				{
-					if (!pExcludeProducts->Attribute("id")) {
-						cerr << "Error:: ListOfExcludeProducts in " << rxnName << " has no id attribute!" << endl;
-						return false;
-					}
-					string productId = pExcludeProducts->Attribute("id");
-					int productIndex;
-					try {
-						productIndex = stoi(productId) - 1;
-					} catch (...) {
-						cerr << "Error:: ListOfExcludeProducts id '" << productId << "' is not a valid product index in reaction " << rxnName << endl;
-						return false;
-					}
-
-					for (TiXmlElement *pPat = pExcludeProducts->FirstChildElement("Pattern"); pPat != 0; pPat = pPat->NextSiblingElement("Pattern")) {
-						string patternId = pPat->Attribute("id");
-						TiXmlElement *pListOfMols = pPat->FirstChildElement("ListOfMolecules");
-						if (pListOfMols) {
-							map<string, component> dummyComps, dummySymMap;
-							map<string, TemplateMolecule*> dummyTemplates;
-							TemplateMolecule *tm = readPattern(pListOfMols, s, parameter, allowedStates, patternId, dummyTemplates, dummyComps, dummySymMap, verbose, suggestedTraversalLimit);
-							if (tm != NULL) {
-								ts->addExcludeProduct(productIndex, tm, dummyTemplates);
-							} else {
-								cerr << "Error reading pattern for exclude products in reaction " << rxnName << endl;
-								return false;
-							}
-						}
-					}
-				}
-			}
-
-			// Parse ListOfIncludeProducts
-			// Format: <ListOfIncludeProducts> contains <Pattern> children directly,
-			// with 'id' matching the product pattern number.
-			{
-				TiXmlElement *pIncludeProducts;
-				for (pIncludeProducts = pRxnRule->FirstChildElement("ListOfIncludeProducts");
-					 pIncludeProducts != 0; pIncludeProducts = pIncludeProducts->NextSiblingElement("ListOfIncludeProducts"))
-				{
-					if (!pIncludeProducts->Attribute("id")) {
-						cerr << "Error:: ListOfIncludeProducts in " << rxnName << " has no id attribute!" << endl;
-						return false;
-					}
-					string productId = pIncludeProducts->Attribute("id");
-					int productIndex;
-					try {
-						productIndex = stoi(productId) - 1;
-					} catch (...) {
-						cerr << "Error:: ListOfIncludeProducts id '" << productId << "' is not a valid product index in reaction " << rxnName << endl;
-						return false;
-					}
-
-					for (TiXmlElement *pPat = pIncludeProducts->FirstChildElement("Pattern"); pPat != 0; pPat = pPat->NextSiblingElement("Pattern")) {
-						string patternId = pPat->Attribute("id");
-						TiXmlElement *pListOfMols = pPat->FirstChildElement("ListOfMolecules");
-						if (pListOfMols) {
-							map<string, component> dummyComps, dummySymMap;
-							map<string, TemplateMolecule*> dummyTemplates;
-							TemplateMolecule *tm = readPattern(pListOfMols, s, parameter, allowedStates, patternId, dummyTemplates, dummyComps, dummySymMap, verbose, suggestedTraversalLimit);
-							if (tm != NULL) {
-								ts->addIncludeProduct(productIndex, tm, dummyTemplates);
-							} else {
-								cerr << "Error reading pattern for include products in reaction " << rxnName << endl;
-								return false;
-							}
-						}
-					}
-				}
-			}
+			// Product-side filters (ListOfExcludeProducts / ListOfIncludeProducts)
+			// are parsed below, after operations and product anchors are built.
 
 
 				//Next extract out the state changes
@@ -3196,6 +3174,159 @@ bool NFinput::initReactionRulePermutation(
 				// them, for the product-side checks.
 				if (!placeProductPatterns(pRxnRule, reactants, ts)) return false;
 
+				// Parse ListOfExcludeProducts and ListOfIncludeProducts now that
+				// all operations and reactant mappings are registered, anchoring
+				// each filter to the product pattern named by its id (either a
+				// ProductPattern/@id such as "RR1_PP1" or a 1-based index).
+				if (pRxnRule->FirstChildElement("ListOfExcludeProducts") != 0 ||
+				    pRxnRule->FirstChildElement("ListOfIncludeProducts") != 0)
+				{
+					vector<TiXmlElement *> productPatternElems;
+					map<string, int> productIndexMap;
+					TiXmlElement *pLPP = pRxnRule->FirstChildElement("ListOfProductPatterns");
+					if (pLPP != 0) {
+						for (TiXmlElement *pp = pLPP->FirstChildElement("ProductPattern");
+						     pp != 0; pp = pp->NextSiblingElement("ProductPattern")) {
+							int idx = (int)productPatternElems.size();
+							productPatternElems.push_back(pp);
+							if (pp->Attribute("id")) {
+								productIndexMap[pp->Attribute("id")] = idx;
+							}
+						}
+					}
+					map<string, string> targetToSourceMol;
+					TiXmlElement *pMapElem = pRxnRule->FirstChildElement("Map");
+					if (pMapElem != 0) {
+						for (TiXmlElement *pItem = pMapElem->FirstChildElement("MapItem");
+						     pItem != 0; pItem = pItem->NextSiblingElement("MapItem")) {
+							const char *src = pItem->Attribute("sourceID");
+							const char *dst = pItem->Attribute("targetID");
+							if (src && dst) targetToSourceMol[dst] = src;
+						}
+					}
+
+					auto resolveProductIndex = [&](const string &productId, const char *tagName, int &outIdx) -> bool {
+						auto it = productIndexMap.find(productId);
+						if (it != productIndexMap.end()) {
+							outIdx = it->second;
+							return true;
+						}
+						try {
+							size_t pos = 0;
+							int oneBased = stoi(productId, &pos);
+							if (pos == productId.size() && oneBased >= 1 &&
+							    (size_t)(oneBased - 1) < productPatternElems.size()) {
+								outIdx = oneBased - 1;
+								return true;
+							}
+						} catch (...) {}
+						cerr << "Error:: " << tagName << " id '" << productId
+						     << "' is not a valid product pattern in reaction " << rxnName << endl;
+						return false;
+					};
+
+					auto findProductAnchor = [&](int productIndex,
+					                             bool &anchorIsAdded, int &anchorAddIndex,
+					                             TemplateMolecule *&anchorTemplate) {
+						anchorIsAdded = false;
+						anchorAddIndex = -1;
+						anchorTemplate = 0;
+						if (productIndex < 0 || (size_t)productIndex >= productPatternElems.size()) return;
+						TiXmlElement *pp = productPatternElems[(size_t)productIndex];
+						TiXmlElement *pMols = pp ? pp->FirstChildElement("ListOfMolecules") : 0;
+						TemplateMolecule *fallbackTemplate = 0;
+						for (TiXmlElement *pm = pMols ? pMols->FirstChildElement("Molecule") : 0;
+						     pm != 0; pm = pm->NextSiblingElement("Molecule")) {
+							const char *molId = pm->Attribute("id");
+							if (!molId) continue;
+							auto mit = targetToSourceMol.find(molId);
+							if (mit != targetToSourceMol.end()) {
+								auto rit = reactants.find(mit->second);
+								if (rit != reactants.end() && rit->second != 0) {
+									if (rit->second->getN_mapGenerators() > 0) {
+										anchorTemplate = rit->second;
+										return;
+									}
+									if (fallbackTemplate == 0) fallbackTemplate = rit->second;
+								}
+							}
+						}
+						if (fallbackTemplate != 0) {
+							anchorTemplate = fallbackTemplate;
+							return;
+						}
+						// Otherwise look for a newly created molecule in this product pattern.
+						for (unsigned int ai = 0; ai < addedProductPatterns.size(); ++ai) {
+							if (pp->Attribute("id") && addedProductPatterns[ai] == pp->Attribute("id")) {
+								anchorIsAdded = true;
+								anchorAddIndex = (int)ai;
+								return;
+							}
+						}
+						if (pMols != 0) {
+							for (TiXmlElement *pm = pMols->FirstChildElement("Molecule");
+							     pm != 0; pm = pm->NextSiblingElement("Molecule")) {
+								const char *molId = pm->Attribute("id");
+								if (!molId) continue;
+								for (unsigned int ai = 0; ai < addedProductPatterns.size(); ++ai) {
+									if (addedProductPatterns[ai] == molId) {
+										anchorIsAdded = true;
+										anchorAddIndex = (int)ai;
+										return;
+									}
+								}
+							}
+						}
+					};
+
+					const char *prodFilterTags[2] = { "ListOfExcludeProducts", "ListOfIncludeProducts" };
+					int nextClauseId = 1;
+					for (int tagIdx = 0; tagIdx < 2; ++tagIdx) {
+						const bool isExclude = (tagIdx == 0);
+						const char *tagName = prodFilterTags[tagIdx];
+						for (TiXmlElement *pFilter = pRxnRule->FirstChildElement(tagName);
+						     pFilter != 0; pFilter = pFilter->NextSiblingElement(tagName))
+						{
+							if (!pFilter->Attribute("id")) {
+								cerr << "Error:: " << tagName << " in " << rxnName << " has no id attribute!" << endl;
+								return false;
+							}
+							int productIndex = -1;
+							if (!resolveProductIndex(pFilter->Attribute("id"), tagName, productIndex)) {
+								return false;
+							}
+							bool anchorIsAdded = false;
+							int anchorAddIndex = -1;
+							TemplateMolecule *anchorTemplate = 0;
+							findProductAnchor(productIndex, anchorIsAdded, anchorAddIndex, anchorTemplate);
+							int clauseId = nextClauseId++;
+
+							for (TiXmlElement *pPat = pFilter->FirstChildElement("Pattern");
+							     pPat != 0; pPat = pPat->NextSiblingElement("Pattern")) {
+								string patternId = pPat->Attribute("id") ? pPat->Attribute("id") : "";
+								TiXmlElement *pListOfMols = pPat->FirstChildElement("ListOfMolecules");
+								if (pListOfMols) {
+									map<string, component> dummyComps, dummySymMap;
+									map<string, TemplateMolecule*> dummyTemplates;
+									TemplateMolecule *tm = readPattern(pListOfMols, s, parameter, allowedStates, patternId, dummyTemplates, dummyComps, dummySymMap, verbose, suggestedTraversalLimit);
+									if (tm != NULL) {
+										if (isExclude) {
+											ts->addExcludeProduct(productIndex, clauseId, tm, dummyTemplates,
+											                      anchorIsAdded, anchorAddIndex, anchorTemplate);
+										} else {
+											ts->addIncludeProduct(productIndex, clauseId, tm, dummyTemplates,
+											                      anchorIsAdded, anchorAddIndex, anchorTemplate);
+										}
+									} else {
+										cerr << "Error reading pattern for " << tagName << " in reaction " << rxnName << endl;
+										return false;
+									}
+								}
+							}
+						}
+					}
+				}
+
 
 				///////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 				// With the transforations now set, Let's actually create the reaction (remember to finalize the TransformationSet!
@@ -3398,6 +3529,23 @@ bool NFinput::initReactionRulePermutation(
 							TiXmlElement *pRPs = pRxnRule->FirstChildElement("ListOfReactantPatterns");
 							if (!pRPs) return true;
 
+							// bngsim: whether the model can ever bind a site, built on
+							// first use (see sitesThatCanBind()); a model element that
+							// cannot be found counts every site as one that can bind.
+							std::set<std::pair<string, string> > canBindSites;
+							bool canBindKnown = false, modelFound = false;
+							auto siteCanBind = [&](const string &molName, const string &compName) {
+								if (!canBindKnown) {
+									TiXmlNode *list = pRxnRule->Parent();
+									TiXmlNode *model = list ? list->Parent() : nullptr;
+									TiXmlElement *pModelEl = model ? model->ToElement() : nullptr;
+									modelFound = pModelEl != nullptr;
+									if (modelFound) canBindSites = NFinput::sitesThatCanBind(pModelEl);
+									canBindKnown = true;
+								}
+								return !modelFound || canBindSites.count(make_pair(molName, compName)) != 0;
+							};
+
 							struct XmlCompRec {
 								string id;
 								string name;
@@ -3507,6 +3655,19 @@ bool NFinput::initReactionRulePermutation(
 									if (cr.numBonds == "+" || (cr.numBonds == "0" && cr.state.empty())) {
 										cerr << "Arrhenius rule " << rxnName
 										     << " has bond/unbound constraint on spectator molecule unsupported by expansion." << endl;
+										return false;
+									}
+									// bngsim: C(a!1,y~P) asks for y in state P and free;
+									// a spectator's sites reach the expanded rule only as
+									// partner states, which drop "free".  At a site nothing
+									// can bind, "free" always holds and there is nothing to drop.
+									if (cr.numBonds == "0" && siteCanBind(allMols[mIdx].name, cr.name)) {
+										cerr << "Arrhenius rule " << rxnName
+										     << " writes site " << allMols[mIdx].name << "." << cr.name
+										     << " of a spectator molecule with a state and unbound; the"
+										     << " expansion can keep the state but not the unbound"
+										     << " requirement (write " << cr.name << "~" << cr.state
+										     << "!? if a bond there does not matter)." << endl;
 										return false;
 									}
 								}
@@ -4611,6 +4772,10 @@ bool NFinput::initReactionRules(
 		//If we got here, then by golly, I think we have a new reaction rule
 		return true;
 
+	} catch (const std::exception &e) {
+		// bngsim: say why, as the log is all the host reports.
+		cout<<"caught something when creating reaction rules: "<<e.what()<<endl;
+		return false;
 	} catch (...) {
 		cout<<"caught something when creating reaction rules.."<<endl;
 		return false;

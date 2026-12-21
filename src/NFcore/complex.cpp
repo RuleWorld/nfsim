@@ -225,8 +225,14 @@ void Complex::printDegreeDistribution()
 
 void Complex::refactorToNewComplex(int new_ID_complex)
 {
-	for( molIter = complexMembers.begin(); molIter != complexMembers.end(); molIter++ )
+	// bngsim: only mergeWithList() calls this, so each molecule moved here is
+	// merged into another complex; stamp its type (see
+	// MoleculeType::noteMergedAt())
+	uint64_t topoGen = system != 0 ? system->getComplexTopologyGeneration() : 0;
+	for( molIter = complexMembers.begin(); molIter != complexMembers.end(); molIter++ ) {
   		(*molIter)->moveToNewComplex(new_ID_complex);
+		if (system != 0) (*molIter)->getMoleculeType()->noteMergedAt(topoGen);
+	}
 }
 
 /* for binding, we want to merge a new complex, c, with our complex, this */

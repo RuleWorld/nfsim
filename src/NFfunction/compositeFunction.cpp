@@ -587,6 +587,29 @@ void CompositeFunction::addTypeIMoleculeDependency(MoleculeType *mt, const int *
 		//  the propensity of some DOR reaction for which mt is the head template molecule.
 		lfs[i]->addTypeIMoleculeDependency(mt);
 	}
+	// bngsim: a DOR reaction keeps this function's value on each molecule, and
+	// computes it again only when a local function it reads is evaluated on
+	// that molecule. A global function it reads that reads an observable or is
+	// a table over one, or a table counter of its own that is an observable or
+	// a function, changes with no reaction on the molecule, so mark its local
+	// functions to be refreshed whenever an observable changes
+	// (LocalFunction::refreshTypeIIValues), as one that reads a global
+	// observable itself is (ruleworld/nfsim#104). fB(x)*g() with
+	// g() = 1+0.01*MAB, and fB(x)*tfun(..., MAB), had kept the value g and the
+	// table had when the molecule last reacted. One that reads only parameters
+	// changes only with them, and a parameter update evaluates every local
+	// function again (System::updateSystemWithNewParameters).
+	// bngsim: since v2.0.2 a function can call another (ruleworld/nfsim#200),
+	// so the count can be read in a function this one calls, as in fB(x)*c()
+	// with c() = 2*g(), and the local functions can sit in one it calls, as in
+	// h(x)*g() with h(x) = 2*fB(x). Both kept stale values too.
+	if(readsChangingGlobal() && markLocalFunctionsForRefresh()) {
+		mt->getSystem()->noteGlobalDependentLocalFunction();
+		notesEvaluationTo = mt->getSystem();
+		// bngsim: and the counts that change them, so a change to one walks
+		// those local functions (System::refreshDirtyGlobalLocalFunctions).
+		markCountsReadForRefresh(mt->getSystem());
+	}
 	// enable complex-scoped evaluation for each local function that is read
 	// with species scope.  refLfScopes[r] is the index of the argument that
 	// reference r reads, not a scope, and r is not an index into lfs.
@@ -608,7 +631,71 @@ void CompositeFunction::addTypeIMoleculeDependency(MoleculeType *mt, const int *
 }
 
 
+bool CompositeFunction::readsChangingGlobal() const {
+	if(ctrType=="Observable" || ctrType=="Function") return true;
+	for(int f=0; f<n_gfs; f++)
+		if(gfs[f]->getNumOfVarRefs()>0 || gfs[f]->getCtrType()=="Observable") return true;
+	for(int f=0; f<n_cfs; f++)
+		if(cfs[f]->readsChangingGlobal()) return true;
+	for(const auto &ref : refCfs)
+		if(ref.cf != nullptr && ref.cf->readsChangingGlobal()) return true;
+	return false;
+}
+
+
+bool CompositeFunction::markLocalFunctionsForRefresh() {
+	bool marked = n_lfs>0;
+	for(int i=0; i<n_lfs; i++)
+		lfs[i]->markDependsOnGlobalObservable();
+	for(const auto &ref : refCfs)
+		if(ref.cf != nullptr && ref.cf->markLocalFunctionsForRefresh()) marked = true;
+	return marked;
+}
+
+
+void CompositeFunction::markCountsReadForRefresh(System *s) {
+	for(int f=0; f<n_gfs; f++)
+		gfs[f]->markObservablesReadByLocalFunction(s);
+	if(ctrObservable) ctrObservable->markReadByLocalFunction();
+	if(ctrType=="Function" && funcPtr) funcPtr->markObservablesReadByLocalFunction(s);
+	for(int f=0; f<n_cfs; f++)
+		cfs[f]->markCountsReadForRefresh(s);
+	for(const auto &ref : refCfs)
+		if(ref.cf != nullptr) ref.cf->markCountsReadForRefresh(s);
+}
+
+
+bool CompositeFunction::readsLocalFunction() const {
+	if(n_lfs>0) return true;
+	for(const auto &ref : refCfs)
+		if(ref.cf != nullptr && ref.cf->readsLocalFunction()) return true;
+	return false;
+}
+
+
+void CompositeFunction::refuseCallCycle(vector <const CompositeFunction *> &path,
+		set <const CompositeFunction *> &checked) const {
+	if(checked.count(this)) return;
+	auto onPath = std::find(path.begin(), path.end(), this);
+	if(onPath != path.end()) {
+		string chain;
+		for(auto it = onPath; it != path.end(); ++it) chain += (*it)->name + " -> ";
+		throw std::runtime_error("the function " + name + " calls itself (" + chain + name + ")");
+	}
+	path.push_back(this);
+	for(int f=0; f<n_cfs; f++)
+		cfs[f]->refuseCallCycle(path, checked);
+	for(const auto &ref : refCfs)
+		if(ref.cf != nullptr) ref.cf->refuseCallCycle(path, checked);
+	path.pop_back();
+	checked.insert(this);
+}
+
+
 double CompositeFunction::evaluateOn(Molecule **molList, int *scope, int *curReactantCounts, int n_reactants) {
+
+	// bngsim: the global functions are read afresh here
+	if (notesEvaluationTo) notesEvaluationTo->noteGlobalLocalFunctionEvaluated();
 
 	//1 evaluate all global functions
 	for(int f=0; f<n_gfs; f++) {

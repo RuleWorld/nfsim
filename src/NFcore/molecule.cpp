@@ -75,6 +75,69 @@ Molecule::Molecule(MoleculeType * parentMoleculeType, int listId, Compartment * 
 	isAliveInSim = false;
 }
 
+Molecule::Molecule(ShadowTag, MoleculeType * parentMoleculeType, Compartment * compartment)
+{
+	this->parentMoleculeType = parentMoleculeType;
+	this->compartment = compartment;
+	this->population_count = ( parentMoleculeType->isPopulationType() ? 0 : 1 );
+	this->numOfComponents = parentMoleculeType->getNumOfComponents();
+	this->component = new int [numOfComponents];
+	for(int c=0; c<numOfComponents; c++)
+		component[c] = parentMoleculeType->getDefaultComponentState(c);
+	this->bond = new Molecule * [numOfComponents];
+	this->indexOfBond = new int [numOfComponents];
+	this->hasVisitedBond = new bool [numOfComponents];
+	for(int b=0; b<numOfComponents; b++) {
+		bond[b]=0; indexOfBond[b]=NOBOND;
+		hasVisitedBond[b] = false;
+	}
+	boundComponentMask = 0;
+	hasVisitedMolecule = false;
+	hasEvaluatedMolecule = false;
+	isMatchedTo = 0;
+	rxnListMappingId2 = 0;
+	nReactions = 0;
+	useComplex = false;
+	isPrepared = false;
+	isObservable = 0;
+	localFunctionValues = 0;
+	ID_complex = -1;
+	ID_type = this->parentMoleculeType->getTypeID();
+	ID_unique = -1;
+	this->listId = -1;
+	isAliveInSim = true;
+}
+
+void Molecule::bindShadow(Molecule *m1, int cIndex1, Molecule *m2, int cIndex2)
+{
+	if (m1 == nullptr || m2 == nullptr ||
+	    cIndex1 < 0 || cIndex1 >= m1->numOfComponents ||
+	    cIndex2 < 0 || cIndex2 >= m2->numOfComponents) return;
+	if (m1->bond[cIndex1] != nullptr || m2->bond[cIndex2] != nullptr) return;
+	m1->bond[cIndex1] = m2;
+	m2->bond[cIndex2] = m1;
+	m1->indexOfBond[cIndex1] = cIndex2;
+	m2->indexOfBond[cIndex2] = cIndex1;
+	if (cIndex1 < 64) m1->boundComponentMask |= (std::uint64_t(1) << cIndex1);
+	if (cIndex2 < 64) m2->boundComponentMask |= (std::uint64_t(1) << cIndex2);
+}
+
+void Molecule::unbindShadow(Molecule *m1, int cIndex)
+{
+	if (m1 == nullptr || cIndex < 0 || cIndex >= m1->numOfComponents) return;
+	Molecule *m2 = m1->bond[cIndex];
+	if (m2 == nullptr) return;
+	const int cIndex2 = m1->indexOfBond[cIndex];
+	m1->bond[cIndex] = nullptr;
+	m1->indexOfBond[cIndex] = NOINDEX;
+	if (cIndex < 64) m1->boundComponentMask &= ~(std::uint64_t(1) << cIndex);
+	if (cIndex2 >= 0 && cIndex2 < m2->numOfComponents) {
+		m2->bond[cIndex2] = nullptr;
+		m2->indexOfBond[cIndex2] = NOINDEX;
+		if (cIndex2 < 64) m2->boundComponentMask &= ~(std::uint64_t(1) << cIndex2);
+	}
+}
+
 // Molecule Deconstructor
 //
 //

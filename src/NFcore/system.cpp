@@ -22,9 +22,10 @@ using namespace NFcore;
 
 int System::NULL_EVENT_COUNTER = 0;
 
-namespace {
-
-void validateSystemName(const string &name)
+// Checked where the name becomes a file name, not when a System is built:
+// a model's name comes from its file name and may hold "..", and a host that
+// embeds NFsim never writes a file named for it.
+void System::validateOutputName(const string &name)
 {
 	if (name.find("..") != string::npos || name.find("/") != string::npos ||
 	    name.find("\\") != string::npos || name.find(":") != string::npos) {
@@ -32,12 +33,9 @@ void validateSystemName(const string &name)
 	}
 }
 
-}
-
 
 System::System(string name)
 {
-	validateSystemName(name);
 	this->name = name;
 	this->a_tot = 0;
 	current_time = 0;
@@ -76,7 +74,6 @@ System::System(string name)
 
 System::System(string name, bool useComplex)
 {
-	validateSystemName(name);
 	this->name = name;
 	this->a_tot = 0;
 	current_time = 0;
@@ -116,7 +113,6 @@ System::System(string name, bool useComplex)
 
 System::System(string name, bool useComplex, int globalMoleculeLimit)
 {
-	validateSystemName(name);
 	this->name = name;
 	this->a_tot = 0;
 	current_time = 0;
@@ -755,6 +751,29 @@ void System::prepareForSimulation()
 	for(unsigned int f=0; f<n_cfuncs; f++)
   		compositeFunctions.at(f)->prepareForSimulation(this);
 
+	// The molecule types whose type-II functions include one read with complex
+	// scope. Reading the XML set that scope, and each local function registered
+	// the types it counts when it was made.
+	// The molecule types that carry the value of such a function (its type-I
+	// molecule types, a composite rate law's included) are flagged by type ID.
+	complexScopedTypeIIMoleculeTypes.clear();
+	carriesComplexScopedFunction.assign(allMoleculeTypes.size(), 0);
+	for (unsigned int m = 0; m < allMoleculeTypes.size(); m++) {
+		MoleculeType *mt = allMoleculeTypes.at(m);
+		for (int i = 0; i < mt->getNumOfTypeIIFunctions(); i++) {
+			if (mt->getTypeIILocalFunction(i)->getEvaluateComplexScope()) {
+				complexScopedTypeIIMoleculeTypes.push_back(mt);
+				break;
+			}
+		}
+		for (int i = 0; i < mt->getNumOfTypeIFunctions(); i++) {
+			if (mt->getTypeILocalFunction(i)->getEvaluateComplexScope()) {
+				carriesComplexScopedFunction.at(m) = 1;
+				break;
+			}
+		}
+	}
+
   	//cout<<"here 3..."<<endl;
     //this->printAllFunctions();
 
@@ -895,6 +914,8 @@ void System::prepareForSimulation()
 	//this->selector = new LogClassSelector(allReactions);
 
 	this->evaluateAllLocalFunctions();
+	this->resetGlobalLocalFunctionRefresh();  // bngsim
+	this->refusePendingNegativeRateFactors();
 
 	// Collect reactions whose propensity depends on per-complex reactant counts
 	// so distant complex splits/joins can refresh them (#116 part 1).
@@ -1026,6 +1047,16 @@ void System::dropDeferredFiringPropensityUpdates()
 {
 	deferringFiringPropensityUpdates = false;
 	heldFiringReactions.clear();
+}
+
+bool System::holdsComplexScopedFunctionCarrier(const list<Molecule *> &members) const
+{
+	for (list<Molecule *>::const_iterator m = members.begin(); m != members.end(); ++m) {
+		const unsigned int id = static_cast<unsigned int>((*m)->getMoleculeType()->getTypeID());
+		if (id < carriesComplexScopedFunction.size() && carriesComplexScopedFunction[id])
+			return true;
+	}
+	return false;
 }
 
 void System::updateComplexCountDependentReactions()
@@ -1167,6 +1198,7 @@ double System::sim(double duration, long int sampleTimes, bool verbose)
 	//Do this once at the beginning, so that we start on the right page
 	refreshDirtyGlobalLocalFunctions();
 	recompute_A_tot();
+	checkFiniteAtot();
 
 	double delta_t = 0; unsigned long long iteration = 0, stepIteration = 0;
 	double end_time = current_time+duration;
@@ -1204,6 +1236,7 @@ double System::sim(double duration, long int sampleTimes, bool verbose)
 			// Any positive total can fire; a fixed threshold would be a rate in
 			// the model's time unit (issue #123).
 			a_tot = selector->getCheckedAtot();
+			checkFiniteAtot();
 			if(a_tot>0) delta_t = -log(rng_.random_open()) / a_tot;
 			else { delta_t=0; current_time=end_time; }
 			fires = delta_t!=0;
@@ -1623,6 +1656,7 @@ bool System::advanceTimeTables(double tStop)
 		const double panelCap = timeTablePanelCap(current_time, nextBreak);
 		if (panelCap < inf) {
 			a_tot = selector->getCheckedAtot();
+			checkFiniteAtot();
 			if (!pendingStepEventValid) {
 				pendingStepHazard = -log(rng_.random_open());
 				pendingStepEventValid = true;
@@ -1644,6 +1678,7 @@ bool System::advanceTimeTables(double tStop)
 
 		if (!pendingStepEventValid) {
 			a_tot = selector->getCheckedAtot();
+			checkFiniteAtot();
 			if (a_tot > 0) {
 				pendingStepEventTime = current_time + (-log(rng_.random_open()) / a_tot);
 				pendingStepEventValid = true;
@@ -1697,6 +1732,7 @@ double System::stepTo(double stoppingTime)
 			// Preserve the pending waiting-time draw across output boundaries so
 			// repeated stepTo() calls consume the same RNG stream as sim().
 			a_tot = selector->getCheckedAtot();
+			checkFiniteAtot();
 			if(a_tot > 0) {
 				pendingStepEventTime =
 					current_time + (-log(rng_.random_open()) / a_tot);
@@ -2603,15 +2639,83 @@ void System::addLocalFunction(LocalFunction *lf) {
 
 
 void System::refreshDirtyGlobalLocalFunctions() {
-	if (!globalLocalFunctionsDirty) return;
+	if (!globalLocalFunctionsDirty) {
+		// bngsim: no count a function reads changed since the last refresh,
+		// so every value taken since then was taken at the counts there are.
+		globalLocalFunctionEvaluatedSinceRefresh = false;
+		refusePendingNegativeRateFactors();
+		return;
+	}
 	// Clear first: evaluateOn() may update DOR propensities, which must not
 	// re-enter this refresh.
 	globalLocalFunctionsDirty = false;
-	for (unsigned int i = 0; i < localFunctions.size(); i++) {
-		LocalFunction *lf = localFunctions.at(i);
-		if (lf != 0 && lf->dependsOnGlobalObservable())
-			lf->refreshTypeIIValues();
+	// bngsim: a firing takes each molecule it changes out of every observable
+	// and counts it in again before it evaluates any function, so every firing
+	// marks the functions stale, even where no count a function reads ends
+	// where it began. Walk them only if such a count moved since the last
+	// refresh, or changed after a value was taken (noteFunctionReadCountChanged).
+	// Walking at every firing, a local function that read Atot = A(), a total
+	// no rule changes, outside its argument took 125 s with 10000 A and B,
+	// where it took 0.06 s before the refresh (ruleworld/nfsim#104).
+	bool walk = globalLocalFunctionsMustWalk || !refreshCountsTaken;
+	globalLocalFunctionsMustWalk = false;
+	if (!refreshCountsTaken) {
+		for (unsigned int i = 0; i < obsToOutput.size(); i++) {
+			if (obsToOutput.at(i)->isReadByLocalFunction()) {
+				refreshReadObservables.push_back(obsToOutput.at(i));
+				refreshReadCounts.push_back(obsToOutput.at(i)->getCount());
+			}
+		}
+		refreshCountsTaken = true;
+	} else {
+		for (unsigned int i = 0; i < refreshReadObservables.size(); i++) {
+			const int c = refreshReadObservables.at(i)->getCount();
+			if (c != refreshReadCounts.at(i)) {
+				refreshReadCounts.at(i) = c;
+				walk = true;
+			}
+		}
 	}
+	if (walk) {
+		for (unsigned int i = 0; i < localFunctions.size(); i++) {
+			LocalFunction *lf = localFunctions.at(i);
+			if (lf != 0 && lf->dependsOnGlobalObservable())
+				lf->refreshTypeIIValues();
+		}
+	}
+	globalLocalFunctionEvaluatedSinceRefresh = false;
+	refusePendingNegativeRateFactors();
+}
+
+
+void System::refusePendingNegativeRateFactors() {
+	if (pendingNegativeRateRxns.empty()) return;
+	vector <ReactionClass *> rxns;
+	rxns.swap(pendingNegativeRateRxns);
+	string refusal;
+	for (unsigned int i = 0; i < rxns.size(); i++) {
+		string why = rxns.at(i)->takePendingNegativeRateFactors();
+		if (refusal.empty()) refusal = why;
+	}
+	if (!refusal.empty()) throw std::runtime_error(refusal);
+}
+
+void System::checkFiniteAtot() const {
+	if (std::isfinite(a_tot)) return;
+	for (unsigned int r = 0; r < allReactions.size(); ++r) {
+		double ra = allReactions.at(r)->get_a();
+		if (!std::isfinite(ra)) {
+			std::ostringstream msg;
+			msg << "ReactionRule " << allReactions.at(r)->getName()
+			    << " has non-finite propensity (" << ra
+			    << ") at time " << current_time << ".";
+			throw std::runtime_error(msg.str());
+		}
+	}
+	std::ostringstream msg;
+	msg << "System has non-finite total propensity (" << a_tot
+	    << ") at time " << current_time << ".";
+	throw std::runtime_error(msg.str());
 }
 
 
@@ -2705,6 +2809,15 @@ void System::finalizeCompositeFunctions()
 	int n_cfuncs = (int)compositeFunctions.size();
 	for( int i=0; i<n_cfuncs; i++) {
 		compositeFunctions.at(i)->finalizeInitialization(this);
+	}
+	// bngsim: since v2.0.2 a function can call another, and every walk over
+	// the calls (evaluation, the observables a rule depends on, the refresh
+	// marks) recurses without a bound, so a cycle, which BioNetGen refuses
+	// but a hand-written file can hold, overflowed the stack.
+	vector <const CompositeFunction *> path;
+	set <const CompositeFunction *> checked;
+	for( int i=0; i<n_cfuncs; i++) {
+		compositeFunctions.at(i)->refuseCallCycle(path, checked);
 	}
 }
 
@@ -2918,6 +3031,9 @@ void System::updateSystemWithNewParameters() {
 
 	//Update Atot (the total propensity of the system)
 	this->recompute_A_tot();
+	// The counts are settled, so a parameter that makes a local function's rate
+	// negative is refused here, at the write that made it.
+	this->refusePendingNegativeRateFactors();
 
 }
 void System::printAllParameters() {
@@ -2953,6 +3069,7 @@ void System::outputAllPropensities(double time, int rxnFired)
 {
 	if(!propensityDumpStream.is_open()) {
 
+		validateOutputName(this->name);
 		string filename = this->name+"_propensity.txt";
 		propensityDumpStream.open(filename.c_str());
 

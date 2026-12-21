@@ -64,6 +64,7 @@ TemplateMolecule::TemplateMolecule(MoleculeType * moleculeType){
 
 	this->n_bonds=0;
 	this->n_connectedTo=0;
+	this->patternHasConnectedTo=-1;
 	this->connectedTo=new TemplateMolecule*[n_connectedTo];
 	this->hasTraversedDownConnectedTo=new bool[n_connectedTo];
 	this->otherTemplateConnectedToIndex=new int[n_connectedTo];
@@ -401,6 +402,9 @@ void TemplateMolecule::clearConnectedTo()
 	delete [] otherTemplateConnectedToIndex;
 	delete [] connectedToHasRxnCenter;
 	this->n_connectedTo=0;
+	this->patternHasConnectedTo=-1;
+	this->patternComponents.clear();
+	this->patternClaimedScratch.clear();
 	this->connectedTo=new TemplateMolecule*[n_connectedTo];
 	this->hasTraversedDownConnectedTo=new bool[n_connectedTo];
 	this->otherTemplateConnectedToIndex=new int[n_connectedTo];
@@ -932,35 +936,49 @@ int TemplateMolecule::countMatches(Molecule *m, const list<Molecule *> *knownCom
 		return compare(m) ? 1 : 0;
 	}
 
-	vector<TemplateMolecule *> allTms;
-	TemplateMolecule::traverse(this, allTms, TemplateMolecule::FIND_ALL);
-	bool anyConnectedTo = false;
-	for (TemplateMolecule *tm : allTms) {
-		if (tm != nullptr && tm->getN_connectedTo() > 0) {
-			anyConnectedTo = true;
-			break;
+	// bngsim: how to count the pattern does not change once it is built, so
+	// it is worked out on the first call: compare() for a pattern without "."
+	// or with one bonded component, otherwise an embedding of each bonded
+	// component in turn.  Walking the pattern and splitting it into components
+	// on every call allocated on every molecule an observable counts: a local
+	// function that reads such an observable on a large complex then took most
+	// of a run, and an observable such as Rec.Rec a quarter of one.
+	if (this->patternHasConnectedTo == 0) {
+		return compare(m) ? 1 : 0;
+	}
+	if (this->patternHasConnectedTo < 0) {
+		vector<TemplateMolecule *> allTms;
+		TemplateMolecule::traverse(this, allTms, TemplateMolecule::FIND_ALL);
+		bool anyConnectedTo = false;
+		for (TemplateMolecule *tm : allTms) {
+			if (tm != nullptr && tm->getN_connectedTo() > 0) {
+				anyConnectedTo = true;
+				break;
+			}
 		}
-	}
-	if (!anyConnectedTo) {
-		return compare(m) ? 1 : 0;
-	}
-
-	// Partition the pattern into its bonded components (ignoring connectedTo edges).
-	vector<vector<TemplateMolecule *> > components;
-	std::unordered_set<TemplateMolecule *> visitedTms;
-	auto addComponentFrom = [&](TemplateMolecule *seed) {
-		vector<TemplateMolecule *> comp;
-		TemplateMolecule::traverse(seed, comp, TemplateMolecule::SKIP_CONNECTED_TO);
-		for (TemplateMolecule *tm : comp) visitedTms.insert(tm);
-		components.push_back(std::move(comp));
-	};
-	addComponentFrom(this);
-	for (TemplateMolecule *tm : allTms) {
-		if (tm == nullptr || visitedTms.count(tm) != 0) continue;
-		addComponentFrom(tm);
-	}
-	if (components.size() <= 1) {
-		return compare(m) ? 1 : 0;
+		patternComponents.clear();
+		if (anyConnectedTo) {
+			// Partition the pattern into its bonded components (ignoring connectedTo edges).
+			std::unordered_set<TemplateMolecule *> visitedTms;
+			auto addComponentFrom = [&](TemplateMolecule *seed) {
+				vector<TemplateMolecule *> comp;
+				TemplateMolecule::traverse(seed, comp, TemplateMolecule::SKIP_CONNECTED_TO);
+				for (TemplateMolecule *tm : comp) visitedTms.insert(tm);
+				patternComponents.push_back(std::move(comp));
+			};
+			addComponentFrom(this);
+			for (TemplateMolecule *tm : allTms) {
+				if (tm == nullptr || visitedTms.count(tm) != 0) continue;
+				addComponentFrom(tm);
+			}
+		}
+		if (patternComponents.size() <= 1) {
+			patternComponents.clear();
+			this->patternHasConnectedTo = 0;
+			return compare(m) ? 1 : 0;
+		}
+		patternClaimedScratch.assign(patternComponents.size(), vector<Molecule *>());
+		this->patternHasConnectedTo = 1;
 	}
 
 	struct SkipConnectedToGuard {
@@ -977,27 +995,8 @@ int TemplateMolecule::countMatches(Molecule *m, const list<Molecule *> *knownCom
 		}
 	} guard;
 
-	auto matchComponent = [](const vector<TemplateMolecule *> &comp,
-	                         Molecule *startMol,
-	                         vector<Molecule *> &claimed) -> bool {
-		claimed.clear();
-		if (startMol == nullptr || !startMol->isAlive() || startMol->isMatchedTo != 0) {
-			return false;
-		}
-		TemplateMolecule::s_componentClaimedMols = &claimed;
-		bool ok = comp[0]->compareImpl(startMol, 0, 0, true, 0);
-		TemplateMolecule::s_componentClaimedMols = nullptr;
-		if (!ok) {
-			for (Molecule *cm : claimed) cm->isMatchedTo = 0;
-			for (TemplateMolecule *tm : comp) tm->clearTemplateOnly();
-			claimed.clear();
-			return false;
-		}
-		return true;
-	};
-
-	vector<Molecule *> claimed0;
-	if (!matchComponent(components[0], m, claimed0)) {
+	vector<Molecule *> &claimed0 = patternClaimedScratch[0];
+	if (!matchPatternComponent(patternComponents[0], m, claimed0)) {
 		return 0;
 	}
 
@@ -1013,27 +1012,48 @@ int TemplateMolecule::countMatches(Molecule *m, const list<Molecule *> *knownCom
 		}
 	}
 
-	int totalEmbeddings = 0;
-	std::function<void(size_t)> dfs = [&](size_t compIdx) {
-		if (compIdx == components.size()) {
-			++totalEmbeddings;
-			return;
-		}
-		const auto &comp = components[compIdx];
-		MoleculeType *targetType = comp[0]->getMoleculeType();
-		vector<Molecule *> claimed;
-		for (Molecule *cand : *complexMolsPtr) {
-			if (cand == nullptr || !cand->isAlive() || cand->isMatchedTo != 0) continue;
-			if (cand->getMoleculeType() != targetType) continue;
-			if (!matchComponent(comp, cand, claimed)) continue;
-			dfs(compIdx + 1);
-			for (Molecule *cm : claimed) cm->isMatchedTo = 0;
-		}
-	};
-	dfs(1);
+	int totalEmbeddings = countComponentEmbeddings(1, *complexMolsPtr);
 
 	for (Molecule *cm : claimed0) cm->isMatchedTo = 0;
 	return totalEmbeddings;
+}
+
+bool TemplateMolecule::matchPatternComponent(const vector<TemplateMolecule *> &comp,
+		Molecule *startMol, vector<Molecule *> &claimed)
+{
+	claimed.clear();
+	if (startMol == nullptr || !startMol->isAlive() || startMol->isMatchedTo != 0) {
+		return false;
+	}
+	TemplateMolecule::s_componentClaimedMols = &claimed;
+	bool ok = comp[0]->compareImpl(startMol, 0, 0, true, 0);
+	TemplateMolecule::s_componentClaimedMols = nullptr;
+	if (!ok) {
+		for (Molecule *cm : claimed) cm->isMatchedTo = 0;
+		for (TemplateMolecule *tm : comp) tm->clearTemplateOnly();
+		claimed.clear();
+		return false;
+	}
+	return true;
+}
+
+int TemplateMolecule::countComponentEmbeddings(size_t compIdx, const list<Molecule *> &mols)
+{
+	if (compIdx == patternComponents.size()) {
+		return 1;
+	}
+	const vector<TemplateMolecule *> &comp = patternComponents[compIdx];
+	MoleculeType *targetType = comp[0]->getMoleculeType();
+	vector<Molecule *> &claimed = patternClaimedScratch[compIdx];
+	int total = 0;
+	for (Molecule *cand : mols) {
+		if (cand == nullptr || !cand->isAlive() || cand->isMatchedTo != 0) continue;
+		if (cand->getMoleculeType() != targetType) continue;
+		if (!matchPatternComponent(comp, cand, claimed)) continue;
+		total += countComponentEmbeddings(compIdx + 1, mols);
+		for (Molecule *cm : claimed) cm->isMatchedTo = 0;
+	}
+	return total;
 }
 
 

@@ -33,7 +33,7 @@ master.
 If you use NFsim in your research, please cite both:
 
 1. **This software**, with the version you used: Kutuva A, Hlavacek WS,
-   Faeder JR. NFsim, version 2.0.2. https://github.com/RuleWorld/nfsim.
+   Faeder JR. NFsim, version 2.0.3. https://github.com/RuleWorld/nfsim.
    The "Cite this repository" link on the GitHub page gives this citation in
    APA and BibTeX form (from `CITATION.cff`).
 2. **The NFsim paper**, for the network-free simulation method: Sneddon MW,
@@ -260,6 +260,24 @@ is opt-in and adds measurement overhead; ordinary runs do not write a profile.
 Use fixed seeds and compare model output separately when evaluating a change.
 
 ## Release Notes
+
+### v2.0.3 December, 2026
+
+NFsim 2.0.3 fixes a severe performance regression in `v2.0.2` on gelling models
+without 2-D surface compartments (#213, #214) and resolves 20 BioNetGen
+conformance, error-handling, and performance faults (#215, #216).
+
+**Performance**
+- Avoid walking entire complexes in `Molecule::getSpeciesCompartment()` when the system has no 2-D surface compartments, restoring gelling-model speed (#213, #214).
+- Cache observable pattern component splits and molecule-type indices, avoid redundant complex-scoped local-function refreshes when no read observable changed, and narrow per-firing bookkeeping (#215, #216).
+
+**Conformance, local functions, and product filters**
+- Track local functions through nested composite calls, refuse function call cycles and tagged non-local rate laws at load, refresh complex-scoped local functions on membership-changing firings beyond traversal limits, and refuse negative local-function rate factors once counts settle (#215, #216).
+- Evaluate `include_products` and `exclude_products` against side-effect-free shadow product complexes without mutating live system state (#215, #216).
+- Fix context-reactant sampling (`-no-bscb`, rejection, and `ReactantTree` re-summing under cooperativity), enforce adjacent-compartment bonds on non-transport rules, handle unseeded populations and disconnected energy patterns (#215, #216).
+
+**Error handling**
+- Detect non-finite propensities (`NaN`/`Inf`) with an informative reaction error and non-zero exit status, and validate output filenames only when constructing default output paths so model IDs containing `..` work with `-o` (#215, #216).
 
 ### v2.0.2 December, 2026
 

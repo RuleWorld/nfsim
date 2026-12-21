@@ -10,7 +10,7 @@
 
 set -euo pipefail
 
-VERSION="2_0_2" # Replace with the desired version
+VERSION="2_0_3" # Replace with the desired version
 
 os_of() {
     case "$1" in

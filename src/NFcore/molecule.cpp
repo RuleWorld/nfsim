@@ -279,6 +279,16 @@ Compartment* Molecule::getSpeciesCompartment() const
 	if (compartment != 0 && compartment->getSpatialDimensions() == 2) {
 		return compartment;
 	}
+	// The walk below can change the answer only when the system has a 2-D
+	// compartment, or when this molecule has none and a partner may.
+	// Otherwise the answer is this molecule's own compartment, and the walk
+	// would visit the whole complex to find it. checkMolecularity() asks on
+	// every attempt to fire a rule with two reactant patterns.
+	const System *system = parentMoleculeType ? parentMoleculeType->getSystem() : 0;
+	if (system != 0 && !system->hasSurfaceCompartment() &&
+			(compartment != 0 || system->getNumCompartments() == 0)) {
+		return compartment;
+	}
 	bool hasBond = false;
 	for (int i = 0; i < numOfComponents; ++i) {
 		if (bond[i] != 0) {

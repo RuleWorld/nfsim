@@ -49,6 +49,7 @@ System::System(string name)
 
 	this->numberPerQuantityUnit = 0.0;
 	this->hasSpeciesCompartmentPatternsFlag = false;
+	this->hasSurfaceCompartmentFlag = false;
 
 	this->outputGlobalFunctionValues=false;
 	this->globalMoleculeLimit = 100000;
@@ -88,6 +89,7 @@ System::System(string name, bool useComplex)
 
 	this->numberPerQuantityUnit = 0.0;
 	this->hasSpeciesCompartmentPatternsFlag = false;
+	this->hasSurfaceCompartmentFlag = false;
 
 	this->outputGlobalFunctionValues=false;
 	this->globalMoleculeLimit = 100000;
@@ -126,6 +128,7 @@ System::System(string name, bool useComplex, int globalMoleculeLimit)
 
 	this->numberPerQuantityUnit = 0.0;
 	this->hasSpeciesCompartmentPatternsFlag = false;
+	this->hasSurfaceCompartmentFlag = false;
 
 	this->globalMoleculeLimit=globalMoleculeLimit;
 	this->outputGlobalFunctionValues=false;
@@ -686,6 +689,7 @@ void System::addCompartment(Compartment* comp)
 {
 	if (comp == NULL) return;
 	compartments[comp->getId()] = comp;
+	if (comp->getSpatialDimensions() == 2) hasSurfaceCompartmentFlag = true;
 }
 
 Compartment * System::getDefaultCompartment() const

@@ -1,4 +1,5 @@
 #include "test_molecule.hh"
+#include "../../NFcore/compartment.hh"
 #include "../../NFfunction/NFfunction.hh"
 #include <iostream>
 #include <stdexcept>
@@ -127,6 +128,55 @@ void NFtest_molecule::run()
 	}
 
 	cout << "  Molecule::printDetails tests passed!" << endl;
+
+	cout << "  Testing Molecule::getSpeciesCompartment..." << endl;
+	{
+		// System with no compartments: bonded complex returns NULL without walking.
+		if (s->hasSurfaceCompartment()) {
+			throw runtime_error("System with no compartments should not report a surface compartment");
+		}
+		if (m->getSpeciesCompartment() != NULL) {
+			throw runtime_error("Bonded molecule in uncompartmented system should have NULL species compartment");
+		}
+
+		// System with only 3-D compartments.
+		System *sys3d = new System("test3d");
+		Compartment *c3a = new Compartment("c3a", 3, 1.0);
+		Compartment *c3b = new Compartment("c3b", 3, 1.0);
+		sys3d->addCompartment(c3a);
+		sys3d->addCompartment(c3b);
+		if (sys3d->hasSurfaceCompartment()) {
+			throw runtime_error("System with only 3-D compartments should not report a surface compartment");
+		}
+		MoleculeType *mt3d = new MoleculeType("mt3d", compNames, defaultStates, allowedStates, sys3d);
+		Molecule *a = new Molecule(mt3d, 0, NULL);
+		Molecule *b = new Molecule(mt3d, 0, NULL);
+		a->setCompartment(c3a);
+		b->setCompartment(c3b);
+		Molecule::bind(a, 0, b, 0);
+		if (a->getSpeciesCompartment() != c3a) {
+			throw runtime_error("3-D molecule in 3-D-only system should return its own compartment");
+		}
+		// Unplaced molecule bonded to a 3-D partner still walks to find the partner's compartment.
+		a->setCompartment(NULL);
+		if (a->getSpeciesCompartment() != c3b) {
+			throw runtime_error("Unplaced molecule bonded to 3-D partner should inherit partner compartment");
+		}
+
+		// Adding a 2-D compartment enables surface lookup across bonds.
+		Compartment *pm = new Compartment("pm", 2, 1.0, c3a);
+		sys3d->addCompartment(pm);
+		if (!sys3d->hasSurfaceCompartment()) {
+			throw runtime_error("System with a 2-D compartment should report hasSurfaceCompartment() == true");
+		}
+		a->setCompartment(c3a);
+		b->setCompartment(pm);
+		if (a->getSpeciesCompartment() != pm) {
+			throw runtime_error("3-D molecule bonded to 2-D partner should return the 2-D surface compartment");
+		}
+		delete sys3d;
+	}
+	cout << "  Molecule::getSpeciesCompartment tests passed!" << endl;
 
 	cout << "NFcore::Molecule tests completed successfully." << endl;
 

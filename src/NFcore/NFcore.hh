@@ -502,6 +502,8 @@ namespace NFcore
 			Compartment * getDefaultCompartment() const;  // For backwards compatibility
 			void setHasSpeciesCompartmentPatterns(bool val) { hasSpeciesCompartmentPatternsFlag = val; }
 			bool hasSpeciesCompartmentPatterns() const { return hasSpeciesCompartmentPatternsFlag; }
+			/* true once a 2-D compartment is added (compartments are added at load) */
+			bool hasSurfaceCompartment() const { return hasSurfaceCompartmentFlag; }
 
 			/* Energy-based BNG (eBNGL) support */
 			void setEnergyFunction(EnergyFunction *ef) { energyFunction = ef; }
@@ -1041,6 +1043,7 @@ namespace NFcore
 
 			double numberPerQuantityUnit;  // 0.0 means unset (no conversion)
 			bool hasSpeciesCompartmentPatternsFlag;
+			bool hasSurfaceCompartmentFlag;
 
 		    int globalEventCounter;
 

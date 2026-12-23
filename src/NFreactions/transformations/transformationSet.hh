@@ -502,6 +502,19 @@ namespace NFcore
 			/*!	A vector that holds the actual Transformation objects	*/
 			vector <Transformation *> *transformations;
 
+			/*! Precomputed phase-ordered transform entries built in finalize() so
+			    transform() executes removals/unbindings before bindings and moves
+			    regardless of reactant order (fixes issues #22 and #218). */
+			struct ScheduledTransform {
+				unsigned int reactantIndex;
+				unsigned int transformIndex;
+				Transformation *transform;
+			};
+			std::vector<ScheduledTransform> removeTransforms;
+			std::vector<ScheduledTransform> preBindTransforms;
+			std::vector<ScheduledTransform> bindTransforms;
+			std::vector<ScheduledTransform> postBindTransforms;
+
 			/*!	Reactant indices the rule does not transform, recorded by finalize()
 			 *   before it appends a placeholder EMPTY transform to each of them	*/
 			set <unsigned int> pureContextReactants;

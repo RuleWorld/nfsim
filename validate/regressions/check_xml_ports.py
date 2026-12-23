@@ -1583,6 +1583,26 @@ with tempfile.TemporaryDirectory() as temporary:
     assert 4.0 < free_a_mean < 6.0, free_a_mean
     assert 0.50 < free_c_mean < 0.98, free_c_mean
 
+    # Rules that break a bond or delete a molecule and bind the vacated site in
+    # the same firing must execute unbindings and deletions before bindings,
+    # regardless of reactant order (#218 and #22).
+    bond_move = load('issue218')
+    for mode_name, extra in (('default', ()), ('cb', ('-cb',)), ('connect', ('-connect',))):
+        proc, log, data = run(bond_move, folder, f'issue218_{mode_name}', extra=extra, seed=1)
+        assert proc.returncode == 0, (mode_name, log)
+        header = next(line.lstrip('# ').split() for line in data.splitlines() if line.startswith('#'))
+        rows = [line.split() for line in data.splitlines() if line and not line.startswith('#')]
+        assert len(rows) >= 2, (mode_name, rows)
+        for row in rows:
+            vals = {k: float(row[header.index(k)]) for k in header[1:]}
+            assert vals['FreeA'] == 0.0 and vals['AB'] + vals['AZ'] == 200.0, (mode_name, vals)
+            assert vals['FreeD'] == 0.0 and vals['FreeE'] == 0.0 and vals['DE'] + vals['DCE'] == 200.0, (mode_name, vals)
+            assert vals['FreeE1'] == 0.0 and vals['FreeP'] == 0.0 and vals['E1XY'] + vals['E1PQ'] == 200.0, (mode_name, vals)
+        last = {k: float(rows[-1][header.index(k)]) for k in header[1:]}
+        assert last['AZ'] > 150.0, (mode_name, last)
+        assert last['DCE'] > 150.0, (mode_name, last)
+        assert last['E1PQ'] > 30.0, (mode_name, last)
+
 print('XML regressions passed: Arrhenius numeric rates/directions, RT rescaling, invalid/nonfinite energy and rate refusal, '
       'mixed-scope refresh, compartment inheritance/override, -connect parity, unknown compartments, and a rate law '
       'dividing by an observable a firing empties, a negative composite rate law refused without a crash, non-integer seed amounts rounded, '
@@ -1610,4 +1630,5 @@ print('XML regressions passed (#201): moving a population molecule moves one cop
 print('XML regressions passed (#197): disconnected Molecules observables count every embedding.')
 print('XML regressions passed (#200): nested composite local function calls resolve cleanly.')
 print('XML regressions passed (#199): TotalRate rules sample valid matches without null-event thinning.')
+print('XML regressions passed (#218, #22): unbindings and deletions run before bindings regardless of reactant order.')
 subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name('check_issue215.py')), BINARY], check=True)

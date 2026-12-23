@@ -1,0 +1,54 @@
+begin model
+begin parameters
+  k1 0.02
+  k2 0.02
+  k3 0.2
+end parameters
+
+begin molecule types
+  A(b)
+  B(a)
+  Z(l)
+  C(l,r)
+  D(r)
+  E(l)
+  E1(a,b)
+  X(e1)
+  Y(e1)
+  P(e1,e2)
+  Q(e1)
+end molecule types
+
+begin seed species
+  A(b!1).B(a!1) 200
+  Z(l) 400
+  D(r!1).E(l!1) 200
+  C(l,r) 400
+  E1(a!1,b!2).X(e1!1).Y(e1!2) 200
+end seed species
+
+begin observables
+  Molecules AB A(b!1).B(a!1)
+  Molecules AZ A(b!1).Z(l!1)
+  Molecules FreeA A(b)
+  Molecules DE D(r!1).E(l!1)
+  Molecules DCE D(r!1).C(l!1,r!2).E(l!2)
+  Molecules FreeD D(r)
+  Molecules FreeE E(l)
+  Molecules E1XY E1(a!1,b!2).X(e1!1).Y(e1!2)
+  Molecules E1PQ E1(a!1,b!2).P(e1!1).Q(e1!2)
+  Molecules FreeE1 E1(a,b)
+  Molecules FreeP P(e1)
+end observables
+
+begin reaction rules
+  # Issue #218: free molecule written first moves bond from A-B to A-Z
+  Z(l) + A(b!1).B(a!1) -> Z(l!1).A(b!1) + B(a) k1
+  # Issue #218: free molecule written first inserts into a chain D-E -> D-C-E
+  C(l,r) + D(r!1).E(l!1) -> D(r!1).C(l!1,r!2).E(l!2) k2
+  # Issue #22: DeleteMolecules vacates sites that new molecules immediately bind
+  E1(a!1,b!2).X(e1!1).Y(e1!2) -> E1(a!1,b!2).P(e1!1,e2).Q(e1!2) k3 DeleteMolecules
+end reaction rules
+end model
+
+writeXML()

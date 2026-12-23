@@ -814,58 +814,85 @@ string TransformationSet::transform(MappingSet **mappingSets, bool tracking)
 		}
 	}
 
-	// loop over reactants and added molecules, apply transforms to each
-	for(unsigned int r=0; r<getNmappingSets(); r++)
+	// Phase 1: collect deletions while reactant connectivity is still intact
+	// (COMPLETE_SPECIES_REMOVAL must traverse the pre-reaction complex).
+	for (unsigned int i = 0; i < removeTransforms.size(); ++i)
 	{
-		MappingSet *ms = mappingSets[r];
-		for ( unsigned int t=0;  t<transformations[r].size();  t++ )
-		{
-			if( transformations[r].at(t)->getType()==(int)TransformationFactory::REMOVE )
-			{	// handle deletions
-				Mapping *mapObj = ms->get(t);
-				if (!mapObj) {
-					// This can happen when a MappingSet isn't properly populated due to
-					// internal bond reconnection. Skip the deletion transform to avoid crashing.
-					continue;
-				}
-				Molecule * mol = mapObj->getMolecule();
-				if (!mol) {
-					// Guard against null molecule mappings (see issue with internal bond reconnection).
-					continue;
-				}
-				if ( transformations[r].at(t)->getRemovalType()==(int)TransformationFactory::COMPLETE_SPECIES_REMOVAL )
-				{	// complex deletion: flag connected molecules for deletion
-					// AS2023 - since we are in the tracking call, track the deletion events
-					mol->traverseBondedNeighborhood(deleteList,ReactionClass::NO_LIMIT, logstr);
-				}
-				else
-				{	// molecule deletion: flag this molecule for deletion
-					// track deletions if tracking is on
-					// this has to be done here
-					if (tracking) {
-						// AS2023 - since we are in the tracking call, track the deletion operations
-						logstr += "          [\"Delete\"," + to_string(mol->getUniqueID()) + "],\n";
-					}
-					deleteList.push_back( mol );
-				}
+		const ScheduledTransform &entry = removeTransforms[i];
+		Mapping *mapObj = mappingSets[entry.reactantIndex]->get(entry.transformIndex);
+		if (!mapObj) {
+			// This can happen when a MappingSet isn't properly populated due to
+			// internal bond reconnection. Skip the deletion transform to avoid crashing.
+			continue;
+		}
+		Molecule *mol = mapObj->getMolecule();
+		if (!mol) {
+			// Guard against null molecule mappings (see issue with internal bond reconnection).
+			continue;
+		}
+		if (entry.transform->getRemovalType() == (int)TransformationFactory::COMPLETE_SPECIES_REMOVAL)
+		{	// complex deletion: flag connected molecules for deletion
+			// AS2023 - since we are in the tracking call, track the deletion events
+			mol->traverseBondedNeighborhood(deleteList, ReactionClass::NO_LIMIT, logstr);
+		}
+		else
+		{	// molecule deletion: flag this molecule for deletion
+			// track deletions if tracking is on
+			// this has to be done here
+			if (tracking) {
+				// AS2023 - since we are in the tracking call, track the deletion operations
+				logstr += "          [\"Delete\"," + to_string(mol->getUniqueID()) + "],\n";
 			}
-			else
-			{	// handle other transforms
-				// AS2023 - since we are in the tracking call, track the operation
-				transformations[r].at(t)->apply(ms->get(t), mappingSets, logstr);
-			}
+			deleteList.push_back(mol);
 		}
 	}
 
-
-	//Each molecule that is on the delete list must be dealt with
-	Molecule * mol;
-	for( it = deleteList.begin(); it!=deleteList.end(); it++)
+	// Phase 2: apply unbindings and state/population transforms before any
+	// removals or bindings so explicit DeleteBond ops see intact bonds and
+	// release sites regardless of reactant order (issue #218).
+	for (unsigned int i = 0; i < preBindTransforms.size(); ++i)
 	{
-		mol = *it;
-		mol->getMoleculeType()->removeMoleculeFromRunningSystem(mol);
+		const ScheduledTransform &entry = preBindTransforms[i];
+		entry.transform->apply(
+			mappingSets[entry.reactantIndex]->get(entry.transformIndex),
+			mappingSets,
+			logstr);
 	}
-	deleteList.clear();
+
+	// Phase 3: remove molecules collected for deletion before forming new bonds
+	// so sites vacated by DeleteMolecules are unbound prior to rebinding (issue #22).
+	if (!deleteList.empty())
+	{
+		for (it = deleteList.begin(); it != deleteList.end(); ++it)
+		{
+			Molecule *mol = *it;
+			if (mol != NULL && mol->isAlive()) {
+				mol->getMoleculeType()->removeMoleculeFromRunningSystem(mol);
+			}
+		}
+		deleteList.clear();
+	}
+
+	// Phase 4: apply all binding transforms now that broken bonds and deleted
+	// molecules have released their sites.
+	for (unsigned int i = 0; i < bindTransforms.size(); ++i)
+	{
+		const ScheduledTransform &entry = bindTransforms[i];
+		entry.transform->apply(
+			mappingSets[entry.reactantIndex]->get(entry.transformIndex),
+			mappingSets,
+			logstr);
+	}
+
+	// Phase 5: apply compartment moves on the post-reaction complexes.
+	for (unsigned int i = 0; i < postBindTransforms.size(); ++i)
+	{
+		const ScheduledTransform &entry = postBindTransforms[i];
+		entry.transform->apply(
+			mappingSets[entry.reactantIndex]->get(entry.transformIndex),
+			mappingSets,
+			logstr);
+	}
 
 	// finalize tracking
 	if (tracking) {
@@ -1728,6 +1755,32 @@ void TransformationSet::finalize()
 
 	}
 
+	removeTransforms.clear();
+	preBindTransforms.clear();
+	bindTransforms.clear();
+	postBindTransforms.clear();
+	for (unsigned int r = 0; r < getNmappingSets(); ++r) {
+		for (unsigned int t = 0; t < transformations[r].size(); ++t) {
+			Transformation *tr = transformations[r].at(t);
+			if (tr == nullptr) continue;
+			const int type = tr->getType();
+			if (type == (int)TransformationFactory::EMPTY ||
+			    type == (int)TransformationFactory::LOCAL_FUNCTION_REFERENCE) {
+				continue;
+			}
+			ScheduledTransform entry = { r, t, tr };
+			if (type == (int)TransformationFactory::REMOVE) {
+				removeTransforms.push_back(entry);
+			} else if (type == (int)TransformationFactory::BINDING) {
+				bindTransforms.push_back(entry);
+			} else if (type == (int)TransformationFactory::MOVE) {
+				postBindTransforms.push_back(entry);
+			} else {
+				preBindTransforms.push_back(entry);
+			}
+		}
+	}
+
 	finalized = true;
 }
 
@@ -2036,58 +2089,60 @@ bool TransformationSet::checkProductFilters(MappingSet **mappingSets) const {
 
 	// 4. Apply the rule's transformations onto the shadow graph.
 	std::vector<Molecule *> shadowDeletes;
-	std::vector<std::tuple<unsigned int, unsigned int, Molecule *>> deferredShadowBindings;
-	for (unsigned int r = 0; r < getNmappingSets(); ++r) {
-		for (unsigned int t = 0; t < transformations[r].size(); ++t) {
-			Transformation *tr = transformations[r][t];
-			if (tr == nullptr) continue;
-			const int type = tr->getType();
-			if (type == (int)TransformationFactory::EMPTY ||
-			    type == (int)TransformationFactory::LOCAL_FUNCTION_REFERENCE ||
-			    type == (int)TransformationFactory::DECREMENT_POPULATION) {
-				continue;
-			}
-			Molecule *s1 = resolveShadow(r, t);
-			if (s1 == nullptr) continue;
-
-			if (type == (int)TransformationFactory::STATE_CHANGE) {
-				StateChangeTransform *sc = static_cast<StateChangeTransform *>(tr);
-				s1->setShadowComponentState(sc->getComponentIndex(), sc->getFinalStateValue());
-			} else if (type == (int)TransformationFactory::INCREMENT_STATE) {
-				const int cIdx = tr->getComponentIndex();
-				s1->setShadowComponentState(cIdx, s1->getComponentState(cIdx) + 1);
-			} else if (type == (int)TransformationFactory::DECREMENT_STATE) {
-				const int cIdx = tr->getComponentIndex();
-				s1->setShadowComponentState(cIdx, s1->getComponentState(cIdx) - 1);
-			} else if (type == (int)TransformationFactory::BINDING) {
-				deferredShadowBindings.emplace_back(r, t, s1);
-			} else if (type == (int)TransformationFactory::UNBINDING) {
-				Molecule::unbindShadow(s1, tr->getComponentIndex());
-			} else if (type == (int)TransformationFactory::MOVE) {
-				MoveTransformation *mv = static_cast<MoveTransformation *>(tr);
-				if (mv->isMoveConnected()) {
-					list<Molecule *> connected;
-					s1->traverseBondedNeighborhood(connected, ReactionClass::NO_LIMIT);
-					for (Molecule *cm : connected) cm->setShadowCompartment(mv->getNewCompartment());
-				} else {
-					s1->setShadowCompartment(mv->getNewCompartment());
-				}
-			} else if (type == (int)TransformationFactory::REMOVE) {
-				if (tr->getRemovalType() == (int)TransformationFactory::COMPLETE_SPECIES_REMOVAL) {
-					list<Molecule *> connected;
-					s1->traverseBondedNeighborhood(connected, ReactionClass::NO_LIMIT);
-					for (Molecule *cm : connected) shadowDeletes.push_back(cm);
-				} else {
-					shadowDeletes.push_back(s1);
-				}
-			}
+	// Phase 1: collect shadow deletions while reactant complexes are intact.
+	for (unsigned int i = 0; i < removeTransforms.size(); ++i) {
+		const ScheduledTransform &entry = removeTransforms[i];
+		Molecule *s1 = resolveShadow(entry.reactantIndex, entry.transformIndex);
+		if (s1 == nullptr) continue;
+		if (entry.transform->getRemovalType() == (int)TransformationFactory::COMPLETE_SPECIES_REMOVAL) {
+			list<Molecule *> connected;
+			s1->traverseBondedNeighborhood(connected, ReactionClass::NO_LIMIT);
+			for (Molecule *cm : connected) shadowDeletes.push_back(cm);
+		} else {
+			shadowDeletes.push_back(s1);
 		}
 	}
-	for (const auto &entry : deferredShadowBindings) {
-		const unsigned int r = std::get<0>(entry);
-		const unsigned int t = std::get<1>(entry);
-		Molecule *s1 = std::get<2>(entry);
-		BindingTransform *bt = static_cast<BindingTransform *>(transformations[r][t]);
+	// Phase 2: apply state changes and unbindings before removals and bindings.
+	for (unsigned int i = 0; i < preBindTransforms.size(); ++i) {
+		const ScheduledTransform &entry = preBindTransforms[i];
+		Transformation *tr = entry.transform;
+		const int type = tr->getType();
+		if (type == (int)TransformationFactory::DECREMENT_POPULATION ||
+		    type == (int)TransformationFactory::INCREMENT_POPULATION) {
+			continue;
+		}
+		Molecule *s1 = resolveShadow(entry.reactantIndex, entry.transformIndex);
+		if (s1 == nullptr) continue;
+		if (type == (int)TransformationFactory::STATE_CHANGE) {
+			StateChangeTransform *sc = static_cast<StateChangeTransform *>(tr);
+			s1->setShadowComponentState(sc->getComponentIndex(), sc->getFinalStateValue());
+		} else if (type == (int)TransformationFactory::INCREMENT_STATE) {
+			const int cIdx = tr->getComponentIndex();
+			s1->setShadowComponentState(cIdx, s1->getComponentState(cIdx) + 1);
+		} else if (type == (int)TransformationFactory::DECREMENT_STATE) {
+			const int cIdx = tr->getComponentIndex();
+			s1->setShadowComponentState(cIdx, s1->getComponentState(cIdx) - 1);
+		} else if (type == (int)TransformationFactory::UNBINDING) {
+			Molecule::unbindShadow(s1, tr->getComponentIndex());
+		}
+	}
+	// Phase 3: unbind and mark deleted shadow molecules dead before bindings.
+	for (Molecule *dm : shadowDeletes) {
+		if (dm == nullptr || !dm->isAlive()) continue;
+		const int nComps = dm->getMoleculeType()->getNumOfComponents();
+		for (int c = 0; c < nComps; ++c) {
+			if (dm->isBindingSiteBonded(c)) {
+				Molecule::unbindShadow(dm, c);
+			}
+		}
+		dm->setAlive(false);
+	}
+	// Phase 4: apply bindings.
+	for (unsigned int i = 0; i < bindTransforms.size(); ++i) {
+		const ScheduledTransform &entry = bindTransforms[i];
+		Molecule *s1 = resolveShadow(entry.reactantIndex, entry.transformIndex);
+		if (s1 == nullptr) continue;
+		BindingTransform *bt = static_cast<BindingTransform *>(entry.transform);
 		const int otherR = bt->getOtherReactantIndex();
 		const int otherM = bt->getOtherMappingIndex();
 		if (otherR >= 0 && otherM >= 0 &&
@@ -2100,15 +2155,19 @@ bool TransformationSet::checkProductFilters(MappingSet **mappingSets) const {
 			Molecule::bindShadow(s1, bt->getComponentIndex(), s2, c2);
 		}
 	}
-	for (Molecule *dm : shadowDeletes) {
-		if (dm == nullptr || !dm->isAlive()) continue;
-		const int nComps = dm->getMoleculeType()->getNumOfComponents();
-		for (int c = 0; c < nComps; ++c) {
-			if (dm->isBindingSiteBonded(c)) {
-				Molecule::unbindShadow(dm, c);
-			}
+	// Phase 5: apply compartment moves on the post-reaction shadow complexes.
+	for (unsigned int i = 0; i < postBindTransforms.size(); ++i) {
+		const ScheduledTransform &entry = postBindTransforms[i];
+		Molecule *s1 = resolveShadow(entry.reactantIndex, entry.transformIndex);
+		if (s1 == nullptr) continue;
+		MoveTransformation *mv = static_cast<MoveTransformation *>(entry.transform);
+		if (mv->isMoveConnected()) {
+			list<Molecule *> connected;
+			s1->traverseBondedNeighborhood(connected, ReactionClass::NO_LIMIT);
+			for (Molecule *cm : connected) cm->setShadowCompartment(mv->getNewCompartment());
+		} else {
+			s1->setShadowCompartment(mv->getNewCompartment());
 		}
-		dm->setAlive(false);
 	}
 
 	// 5. Evaluate every product filter against its anchored shadow product complex.
